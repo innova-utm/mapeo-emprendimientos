@@ -1,19 +1,57 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
-import { EstadoUsuario } from '../common/enums/index.js';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import bcrypt from 'bcrypt';
+import { randomInt } from 'node:crypto';
+import { DataSource, IsNull, MoreThan, Not, Repository } from 'typeorm';
+import {
+  CanalVerificacion,
+  EstadoEmprendimiento,
+  EstadoUsuario,
+  PropositoVerificacion,
+} from '../common/enums/index.js';
+import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
+import { MailerService } from '../mail/mailer.service.js';
+import { WhatsappService } from '../whatsapp/whatsapp.service.js';
+import {
+  CambioTelefonoSolicitadoDto,
+  ConfirmarCambioTelefonoDto,
+  ConfirmarCorreoDto,
+  CuentaEliminadaResponseDto,
+  SolicitarCambioTelefonoDto,
+  VerificacionCorreoSolicitadaDto,
+} from './dto/seguridad-usuario.dto.js';
 import { UpdatePerfilDto } from './dto/update-perfil.dto.js';
 import { UsuarioPerfilDto } from './dto/usuario-perfil.dto.js';
+import { CodigoVerificacion } from './entities/codigo-verificacion.entity.js';
 import { Usuario } from './entities/usuario.entity.js';
+
+const BCRYPT_ROUNDS = 10;
+const MAX_INTENTOS = 5;
+const COOLDOWN_MS = 60 * 1000;
+const MAX_SOLICITUDES_POR_HORA = 5;
+const EXPIRACION_CORREO_MS = 15 * 60 * 1000;
+const EXPIRACION_TELEFONO_MS = 10 * 60 * 1000;
+const MSG_CODIGO_INVALIDO = 'Código inválido o expirado. Solicita uno nuevo.';
 
 @Injectable()
 export class UsuariosService {
-  constructor(@InjectRepository(Usuario) private readonly usuarioRepo: Repository<Usuario>) {}
+  constructor(
+    @InjectRepository(Usuario) private readonly usuarioRepo: Repository<Usuario>,
+    @InjectRepository(CodigoVerificacion)
+    private readonly codigoRepo: Repository<CodigoVerificacion>,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly mailer: MailerService,
+    private readonly whatsapp: WhatsappService,
+  ) {}
 
   async obtenerPerfil(usuarioId: string): Promise<UsuarioPerfilDto> {
     return this.aPerfil(await this.cargarUsuario(usuarioId));
@@ -50,6 +88,322 @@ export class UsuariosService {
       throw error;
     }
     return this.aPerfil(await this.cargarUsuario(usuarioId));
+  }
+
+  // ===========================================================================
+  // Verificación de correo electrónico (v1.1-A)
+  // ===========================================================================
+
+  async solicitarVerificacionCorreo(usuarioId: string): Promise<VerificacionCorreoSolicitadaDto> {
+    const usuario = await this.cargarUsuarioActivo(usuarioId);
+    if (!usuario.correo) {
+      throw new BadRequestException('No tienes un correo electrónico registrado en tu perfil');
+    }
+    if (usuario.correoVerificado) {
+      throw new BadRequestException('Tu correo electrónico ya se encuentra verificado');
+    }
+
+    await this.verificarLimiteSolicitudes(
+      usuario.correo,
+      CanalVerificacion.CORREO,
+      PropositoVerificacion.REGISTRO,
+    );
+
+    const codigo = this.generarCodigo();
+    const fechaExpiracion = new Date(Date.now() + EXPIRACION_CORREO_MS);
+
+    await this.codigoRepo.save(
+      this.codigoRepo.create({
+        usuarioId: usuario.id,
+        destino: usuario.correo,
+        canal: CanalVerificacion.CORREO,
+        proposito: PropositoVerificacion.REGISTRO,
+        codigoHash: await bcrypt.hash(codigo, BCRYPT_ROUNDS),
+        intentos: 0,
+        fechaExpiracion,
+        fechaUtilizacion: null,
+      }),
+    );
+
+    await this.mailer.enviarCodigoVerificacionCorreo(
+      usuario.correo,
+      codigo,
+      EXPIRACION_CORREO_MS / 60_000,
+    );
+
+    return {
+      expiraEnSegundos: EXPIRACION_CORREO_MS / 1000,
+      fechaExpiracion,
+      mensaje: 'Enviamos un código de verificación a tu correo electrónico.',
+    };
+  }
+
+  async confirmarVerificacionCorreo(
+    usuarioId: string,
+    dto: ConfirmarCorreoDto,
+  ): Promise<UsuarioPerfilDto> {
+    const usuario = await this.cargarUsuarioActivo(usuarioId);
+    if (!usuario.correo) {
+      throw new BadRequestException('No tienes un correo electrónico registrado en tu perfil');
+    }
+
+    const registro = await this.validarCodigoPendiente({
+      usuarioId: usuario.id,
+      destino: usuario.correo,
+      canal: CanalVerificacion.CORREO,
+      proposito: PropositoVerificacion.REGISTRO,
+      codigo: dto.codigo,
+    });
+
+    await this.dataSource.transaction(async (manager) => {
+      const consumido = await manager.update(
+        CodigoVerificacion,
+        { id: registro.id, fechaUtilizacion: IsNull() },
+        { fechaUtilizacion: new Date() },
+      );
+      if (consumido.affected !== 1) {
+        throw new UnauthorizedException(MSG_CODIGO_INVALIDO);
+      }
+      await manager.update(Usuario, { id: usuario.id }, { correoVerificado: true });
+    });
+
+    return this.aPerfil(await this.cargarUsuario(usuarioId));
+  }
+
+  // ===========================================================================
+  // Cambio de número de teléfono verificado (v1.1-A)
+  // ===========================================================================
+
+  async solicitarCambioTelefono(
+    usuarioId: string,
+    dto: SolicitarCambioTelefonoDto,
+  ): Promise<CambioTelefonoSolicitadoDto> {
+    const usuario = await this.cargarUsuarioActivo(usuarioId);
+    if (dto.nuevoTelefono === usuario.telefono) {
+      throw new BadRequestException('El nuevo teléfono debe ser diferente al actual');
+    }
+
+    const ocupado = await this.usuarioRepo.findOne({
+      where: { telefono: dto.nuevoTelefono, id: Not(usuarioId) },
+    });
+    if (ocupado) {
+      throw new ConflictException('El teléfono ya pertenece a otro usuario');
+    }
+
+    await this.verificarLimiteSolicitudes(
+      dto.nuevoTelefono,
+      CanalVerificacion.WHATSAPP,
+      PropositoVerificacion.CAMBIO_TELEFONO,
+    );
+
+    const codigo = this.generarCodigo();
+    const fechaExpiracion = new Date(Date.now() + EXPIRACION_TELEFONO_MS);
+
+    await this.codigoRepo.save(
+      this.codigoRepo.create({
+        usuarioId: usuario.id,
+        destino: dto.nuevoTelefono,
+        canal: CanalVerificacion.WHATSAPP,
+        proposito: PropositoVerificacion.CAMBIO_TELEFONO,
+        codigoHash: await bcrypt.hash(codigo, BCRYPT_ROUNDS),
+        intentos: 0,
+        fechaExpiracion,
+        fechaUtilizacion: null,
+      }),
+    );
+
+    await this.whatsapp.enviarCodigo(
+      dto.nuevoTelefono,
+      codigo,
+      PropositoVerificacion.CAMBIO_TELEFONO,
+    );
+
+    return {
+      expiraEnSegundos: EXPIRACION_TELEFONO_MS / 1000,
+      fechaExpiracion,
+      whatsappUrl: this.whatsapp.construirEnlaceVerificacion(codigo),
+      mensaje: 'Envía el mensaje prellenado por WhatsApp para confirmar tu nuevo número.',
+    };
+  }
+
+  async confirmarCambioTelefono(
+    usuarioId: string,
+    dto: ConfirmarCambioTelefonoDto,
+  ): Promise<UsuarioPerfilDto> {
+    const usuario = await this.cargarUsuarioActivo(usuarioId);
+
+    const registro = await this.validarCodigoPendiente({
+      usuarioId: usuario.id,
+      destino: dto.nuevoTelefono,
+      canal: CanalVerificacion.WHATSAPP,
+      proposito: PropositoVerificacion.CAMBIO_TELEFONO,
+      codigo: dto.codigo,
+    });
+
+    if (!this.whatsapp.estaVerificado(registro.id)) {
+      throw new UnauthorizedException(
+        'Aún no recibimos tu mensaje de WhatsApp. Envíalo desde el enlace y vuelve a intentar.',
+      );
+    }
+
+    const ocupado = await this.usuarioRepo.findOne({
+      where: { telefono: dto.nuevoTelefono, id: Not(usuarioId) },
+    });
+    if (ocupado) {
+      throw new ConflictException('El teléfono ya pertenece a otro usuario');
+    }
+
+    try {
+      await this.dataSource.transaction(async (manager) => {
+        const consumido = await manager.update(
+          CodigoVerificacion,
+          { id: registro.id, fechaUtilizacion: IsNull() },
+          { fechaUtilizacion: new Date() },
+        );
+        if (consumido.affected !== 1) {
+          throw new UnauthorizedException(MSG_CODIGO_INVALIDO);
+        }
+        await manager.update(
+          Usuario,
+          { id: usuario.id },
+          { telefono: dto.nuevoTelefono, telefonoVerificado: true },
+        );
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') {
+        throw new ConflictException('El teléfono ya pertenece a otro usuario');
+      }
+      throw error;
+    }
+
+    return this.aPerfil(await this.cargarUsuario(usuarioId));
+  }
+
+  // ===========================================================================
+  // Eliminación lógica de cuenta (Google Play Store compliance, v1.1-A)
+  // ===========================================================================
+
+  async eliminarMiCuenta(usuarioId: string): Promise<CuentaEliminadaResponseDto> {
+    const usuario = await this.cargarUsuarioActivo(usuarioId);
+    if (usuario.rol.nombre === 'administrador') {
+      throw new ForbiddenException('Las cuentas de administrador no pueden eliminarse por esta vía');
+    }
+
+    const telefonoAnonimizado = `del_${usuario.id.replace(/-/g, '').slice(0, 16)}`;
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(
+        Usuario,
+        { id: usuario.id },
+        {
+          estado: EstadoUsuario.INACTIVO,
+          nombres: 'Usuario',
+          apellidos: 'Eliminado',
+          telefono: telefonoAnonimizado,
+          telefonoVerificado: false,
+          correo: null,
+          correoVerificado: false,
+          contrasena: null,
+        },
+      );
+
+      await manager.update(
+        CodigoVerificacion,
+        { usuarioId: usuario.id, fechaUtilizacion: IsNull() },
+        { fechaUtilizacion: new Date() },
+      );
+
+      const emprendimiento = await manager.findOne(Emprendimiento, {
+        where: { usuarioId: usuario.id },
+      });
+      if (emprendimiento && emprendimiento.estado !== EstadoEmprendimiento.INACTIVO) {
+        await manager.update(
+          Emprendimiento,
+          { id: emprendimiento.id },
+          { estado: EstadoEmprendimiento.INACTIVO },
+        );
+      }
+    });
+
+    return { mensaje: 'Tu cuenta ha sido eliminada correctamente.' };
+  }
+
+  // ===========================================================================
+  // Helpers privados
+  // ===========================================================================
+
+  private generarCodigo(): string {
+    return randomInt(0, 1_000_000).toString().padStart(6, '0');
+  }
+
+  private async verificarLimiteSolicitudes(
+    destino: string,
+    canal: CanalVerificacion,
+    proposito: PropositoVerificacion,
+  ): Promise<void> {
+    const recientes = await this.codigoRepo.find({
+      where: {
+        destino,
+        canal,
+        proposito,
+        fechaCreacion: MoreThan(new Date(Date.now() - 60 * 60 * 1000)),
+      },
+      order: { fechaCreacion: 'DESC' },
+    });
+    if (recientes.length >= MAX_SOLICITUDES_POR_HORA) {
+      throw new HttpException(
+        'Demasiadas solicitudes de código. Intenta de nuevo más tarde.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const ultima = recientes[0];
+    if (ultima && Date.now() - ultima.fechaCreacion.getTime() < COOLDOWN_MS) {
+      throw new HttpException(
+        'Espera un minuto antes de solicitar un nuevo código.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  private async validarCodigoPendiente(params: {
+    usuarioId: string;
+    destino: string;
+    canal: CanalVerificacion;
+    proposito: PropositoVerificacion;
+    codigo: string;
+  }): Promise<CodigoVerificacion> {
+    const registro = await this.codigoRepo.findOne({
+      where: {
+        usuarioId: params.usuarioId,
+        destino: params.destino,
+        canal: params.canal,
+        proposito: params.proposito,
+        fechaUtilizacion: IsNull(),
+      },
+      order: { fechaCreacion: 'DESC' },
+    });
+    if (!registro || registro.fechaExpiracion.getTime() <= Date.now()) {
+      throw new UnauthorizedException(MSG_CODIGO_INVALIDO);
+    }
+    if (registro.intentos >= MAX_INTENTOS) {
+      throw new HttpException(
+        'Código bloqueado por demasiados intentos fallidos. Solicita uno nuevo.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (!(await bcrypt.compare(params.codigo, registro.codigoHash))) {
+      await this.codigoRepo.increment({ id: registro.id }, 'intentos', 1);
+      throw new UnauthorizedException('Código incorrecto');
+    }
+    return registro;
+  }
+
+  private async cargarUsuarioActivo(usuarioId: string): Promise<Usuario> {
+    const usuario = await this.cargarUsuario(usuarioId);
+    if (usuario.estado !== EstadoUsuario.ACTIVO) {
+      throw new ForbiddenException('La cuenta no está activa');
+    }
+    return usuario;
   }
 
   private async cargarUsuario(usuarioId: string): Promise<Usuario> {

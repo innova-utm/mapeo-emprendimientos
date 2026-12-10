@@ -34,6 +34,13 @@ import {
   PaginatedReportesAdminDto,
   ReporteAdminResponseDto,
 } from './dto/admin-response.dto.js';
+import {
+  ActualizarEstadoUsuarioAdminDto,
+  CrearAdministradorDto,
+  ListarUsuariosAdminQueryDto,
+  PaginatedUsuariosAdminDto,
+  UsuarioAdminItemDto,
+} from './dto/admin-usuarios.dto.js';
 
 @ApiTags('Administración')
 @ApiBearerAuth()
@@ -196,5 +203,52 @@ export class AdminController {
   @ApiOkResponse({ type: EstadisticasDistribucionDto })
   estadisticasDistribucion(): Promise<EstadisticasDistribucionDto> {
     return this.adminService.obtenerEstadisticasDistribucion();
+  }
+
+  // ===========================================================================
+  // Gestión de usuarios y administradores (v1.1-A)
+  // ===========================================================================
+
+  @Get('usuarios')
+  @ApiOperation({
+    summary: 'Listar usuarios con paginación y filtros',
+    description:
+      'Lista usuarios de la plataforma con filtros opcionales por rol, estado (activo, suspendido, inactivo/eliminado) y búsqueda textual por nombre, correo o teléfono.',
+  })
+  @ApiOkResponse({ type: PaginatedUsuariosAdminDto })
+  listarUsuarios(
+    @Query() query: ListarUsuariosAdminQueryDto,
+  ): Promise<PaginatedUsuariosAdminDto> {
+    return this.adminService.listarUsuarios(query);
+  }
+
+  @Post('usuarios/administradores')
+  @ApiOperation({
+    summary: 'Crear nuevo usuario administrador',
+    description:
+      'Permite a un administrador autenticado registrar otra cuenta con rol administrador validando unicidad de correo y teléfono.',
+  })
+  @ApiCreatedResponse({ type: UsuarioAdminItemDto })
+  @ApiConflictResponse({ description: 'Correo o teléfono ya registrado' })
+  crearAdministrador(@Body() dto: CrearAdministradorDto): Promise<UsuarioAdminItemDto> {
+    return this.adminService.crearAdministrador(dto);
+  }
+
+  @Patch('usuarios/:usuarioId/estado')
+  @ApiOperation({
+    summary: 'Activar o suspender la cuenta de un usuario',
+    description:
+      'Cambia el estado de un usuario entre activo y suspendido. Impide que un administrador se suspenda a sí mismo.',
+  })
+  @ApiParam({ name: 'usuarioId', format: 'uuid' })
+  @ApiOkResponse({ type: UsuarioAdminItemDto })
+  @ApiBadRequestResponse({ description: 'Un administrador no puede suspender su propia cuenta' })
+  @ApiNotFoundResponse({ description: 'Usuario no encontrado' })
+  actualizarEstadoUsuario(
+    @CurrentUser() admin: UsuarioAutenticado,
+    @Param('usuarioId', new ParseUUIDPipe()) usuarioId: string,
+    @Body() dto: ActualizarEstadoUsuarioAdminDto,
+  ): Promise<UsuarioAdminItemDto> {
+    return this.adminService.actualizarEstadoUsuario(admin.id, usuarioId, dto);
   }
 }

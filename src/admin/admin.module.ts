@@ -8,6 +8,7 @@ import { Pedido } from '../pedidos/entities/pedido.entity.js';
 import { CategoriaProducto } from '../productos/entities/categoria-producto.entity.js';
 import { Producto } from '../productos/entities/producto.entity.js';
 import { DocumentoLegal } from '../usuarios/entities/documento-legal.entity.js';
+import { Rol } from '../usuarios/entities/rol.entity.js';
 import { Usuario } from '../usuarios/entities/usuario.entity.js';
 import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
@@ -22,6 +23,7 @@ import { AdminService } from './admin.service.js';
       ModeracionEmprendimiento,
       Emprendimiento,
       Usuario,
+      Rol,
       Producto,
       Pedido,
     ]),

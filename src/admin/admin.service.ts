@@ -2,9 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import bcrypt from 'bcrypt';
 import { DataSource, Repository } from 'typeorm';
 import type { CategoriaCatalogoDto, DocumentoLegalDto } from '../catalogos/dto/catalogo-response.dto.js';
 import {
@@ -13,6 +16,7 @@ import {
   EstadoPedido,
   EstadoRegistro,
   EstadoReporte,
+  EstadoUsuario,
 } from '../common/enums/index.js';
 import { ModeracionEmprendimiento } from '../confianza/entities/moderacion-emprendimiento.entity.js';
 import { Reporte } from '../confianza/entities/reporte.entity.js';
@@ -22,6 +26,7 @@ import { Pedido } from '../pedidos/entities/pedido.entity.js';
 import { CategoriaProducto } from '../productos/entities/categoria-producto.entity.js';
 import { Producto } from '../productos/entities/producto.entity.js';
 import { DocumentoLegal } from '../usuarios/entities/documento-legal.entity.js';
+import { Rol } from '../usuarios/entities/rol.entity.js';
 import { Usuario } from '../usuarios/entities/usuario.entity.js';
 import type {
   CreateCategoriaAdminDto,
@@ -43,6 +48,13 @@ import type {
   PaginatedReportesAdminDto,
   ReporteAdminResponseDto,
 } from './dto/admin-response.dto.js';
+import type {
+  ActualizarEstadoUsuarioAdminDto,
+  CrearAdministradorDto,
+  ListarUsuariosAdminQueryDto,
+  PaginatedUsuariosAdminDto,
+  UsuarioAdminItemDto,
+} from './dto/admin-usuarios.dto.js';
 
 function isUniqueViolation(err: unknown): boolean {
   return (
@@ -73,6 +85,9 @@ export class AdminService {
     @InjectRepository(Pedido)
     private readonly pedidoRepo: Repository<Pedido>,
     private readonly dataSource: DataSource,
+    @Optional()
+    @InjectRepository(Rol)
+    private readonly rolRepo?: Repository<Rol>,
   ) {}
 
   // ===========================================================================
@@ -560,6 +575,129 @@ export class AdminService {
         promedioValoracion: r.promedioValoracion !== null ? Number(r.promedioValoracion) : null,
         totalResenas: Number(r.totalResenas),
       })),
+    };
+  }
+
+  // ===========================================================================
+  // Gestión de usuarios y administradores (v1.1-A)
+  // ===========================================================================
+
+  async listarUsuarios(query: ListarUsuariosAdminQueryDto): Promise<PaginatedUsuariosAdminDto> {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 12;
+
+    const qb = this.usuarioRepo
+      .createQueryBuilder('u')
+      .innerJoinAndSelect('u.rol', 'r')
+      .orderBy('u.fechaCreacion', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    if (query.rol) {
+      qb.andWhere('r.nombre = :rol', { rol: query.rol });
+    }
+    if (query.estado) {
+      const estadoDb =
+        query.estado === 'eliminado' ? EstadoUsuario.INACTIVO : (query.estado as EstadoUsuario);
+      qb.andWhere('u.estado = :estado', { estado: estadoDb });
+    }
+    if (query.q && query.q.length > 0) {
+      const busqueda = `%${query.q}%`;
+      qb.andWhere(
+        "(u.nombres ILIKE :q OR u.apellidos ILIKE :q OR CONCAT(u.nombres, ' ', u.apellidos) ILIKE :q OR u.correo ILIKE :q OR u.telefono ILIKE :q)",
+        { q: busqueda },
+      );
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+
+    return {
+      items: items.map((u) => this.mapUsuarioAdmin(u)),
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
+  }
+
+  async crearAdministrador(dto: CrearAdministradorDto): Promise<UsuarioAdminItemDto> {
+    const correo = dto.correo.trim().toLowerCase();
+    const existente = await this.usuarioRepo.findOne({
+      where: [{ correo }, { telefono: dto.telefono }],
+    });
+    if (existente) {
+      if (existente.correo === correo) {
+        throw new ConflictException('El correo ya está registrado por otro usuario');
+      }
+      throw new ConflictException('El teléfono ya está registrado por otro usuario');
+    }
+
+    const rolRepo = this.rolRepo ?? this.dataSource.getRepository(Rol);
+    const rolAdmin = await rolRepo.findOne({ where: { nombre: 'administrador' } });
+    if (!rolAdmin) {
+      throw new InternalServerErrorException('Rol administrador no configurado (ejecuta el seed)');
+    }
+
+    const contrasenaHash = await bcrypt.hash(dto.contrasena, 12);
+
+    try {
+      const nuevo = this.usuarioRepo.create({
+        rolId: rolAdmin.id,
+        nombres: dto.nombres,
+        apellidos: dto.apellidos,
+        correo,
+        correoVerificado: false,
+        telefono: dto.telefono,
+        telefonoVerificado: true,
+        contrasena: contrasenaHash,
+        estado: EstadoUsuario.ACTIVO,
+      });
+      const guardado = await this.usuarioRepo.save(nuevo);
+      guardado.rol = rolAdmin;
+      return this.mapUsuarioAdmin(guardado);
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new ConflictException('El correo o teléfono ya está registrado por otro usuario');
+      }
+      throw err;
+    }
+  }
+
+  async actualizarEstadoUsuario(
+    adminId: string,
+    usuarioId: string,
+    dto: ActualizarEstadoUsuarioAdminDto,
+  ): Promise<UsuarioAdminItemDto> {
+    if (usuarioId === adminId && dto.estado === EstadoUsuario.SUSPENDIDO) {
+      throw new BadRequestException('No puedes suspender tu propia cuenta de administrador');
+    }
+
+    const usuario = await this.usuarioRepo.findOne({
+      where: { id: usuarioId },
+      relations: { rol: true },
+    });
+    if (!usuario) {
+      throw new NotFoundException('Usuario no encontrado');
+    }
+
+    usuario.estado = dto.estado;
+    const guardado = await this.usuarioRepo.save(usuario);
+    return this.mapUsuarioAdmin(guardado);
+  }
+
+  private mapUsuarioAdmin(u: Usuario): UsuarioAdminItemDto {
+    return {
+      id: u.id,
+      nombres: u.nombres,
+      apellidos: u.apellidos,
+      telefono: u.telefono,
+      telefonoVerificado: u.telefonoVerificado,
+      correo: u.correo,
+      correoVerificado: u.correoVerificado,
+      estado: u.estado,
+      rol: u.rol?.nombre ?? '',
+      fechaCreacion: u.fechaCreacion,
+      fechaActualizacion: u.fechaActualizacion,
     };
   }
 

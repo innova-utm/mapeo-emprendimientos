@@ -41,5 +41,13 @@ export const appConfig = registerAs('app', () => {
     storageLocalDir: process.env.STORAGE_LOCAL_DIR || undefined,
     storageS3Bucket: process.env.STORAGE_S3_BUCKET ?? '',
     storagePublicUrl: process.env.STORAGE_PUBLIC_URL ?? '',
+    mailProvider: process.env.MAIL_PROVIDER ?? 'mock',
+    mailFrom: process.env.MAIL_FROM ?? 'no-reply@mapeo.local',
+    mailFromName: process.env.MAIL_FROM_NAME ?? 'Plataforma de Emprendimientos',
+    mailApiKey: process.env.MAIL_API_KEY ?? '',
+    mailSmtpHost: process.env.MAIL_SMTP_HOST ?? '',
+    mailSmtpPort: parsePositiveInt(process.env.MAIL_SMTP_PORT, 587),
+    mailSmtpUser: process.env.MAIL_SMTP_USER ?? '',
+    mailSmtpPass: process.env.MAIL_SMTP_PASS ?? '',
   };
 });

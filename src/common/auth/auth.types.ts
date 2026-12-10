@@ -9,6 +9,9 @@ export interface JwtPayload {
   sub: string;
   rol: NombreRol;
   type: TipoToken;
+  /** Huella parcial del hash de contraseña para invalidar refresh tokens al cambiar/restablecer clave. */
+  pwdSig?: string;
+  iat?: number;
 }
 
 export interface UsuarioAutenticado {

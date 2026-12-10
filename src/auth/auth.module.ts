@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { MailModule } from '../mail/mail.module.js';
 import { AceptacionDocumento } from '../usuarios/entities/aceptacion-documento.entity.js';
 import { CodigoVerificacion } from '../usuarios/entities/codigo-verificacion.entity.js';
 import { DocumentoLegal } from '../usuarios/entities/documento-legal.entity.js';
@@ -15,6 +16,7 @@ import { AuthService } from './auth.service.js';
     TypeOrmModule.forFeature([Usuario, CodigoVerificacion, Rol, DocumentoLegal, AceptacionDocumento]),
     UsuariosModule,
     WhatsappModule,
+    MailModule,
   ],
   controllers: [AuthController],
   providers: [AuthService],

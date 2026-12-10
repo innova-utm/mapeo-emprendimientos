@@ -5,10 +5,15 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AdminModule } from './admin/admin.module.js';
 import { AuthModule } from './auth/auth.module.js';
-import { AuthCommonModule, JwtAuthGuard, RolesGuard } from './common/auth/index.js';
+import {
+  AuthCommonModule,
+  JwtAuthGuard,
+  RolesGuard,
+} from './common/auth/index.js';
 import { FavoritosModule } from './favoritos/favoritos.module.js';
 import { ReportesModule } from './reportes/reportes.module.js';
 import { ResenasModule } from './resenas/resenas.module.js';
+import { MailModule } from './mail/mail.module.js';
 import { UsuariosModule } from './usuarios/usuarios.module.js';
 import { WhatsappModule } from './whatsapp/whatsapp.module.js';
 import { AppController } from './app.controller.js';
@@ -36,18 +41,31 @@ import { UbicacionesModule } from './ubicaciones/ubicaciones.module.js';
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
         type: 'postgres',
-        host: configService.get<string>('database.host', 'localhost'),
-        port: configService.get<number>('database.port', 5432),
-        username: configService.get<string>('database.username', 'postgres'),
-        password: configService.get<string>('database.password', ''),
-        database: configService.get<string>('database.database', 'mapeo_emprendimientos'),
+        host: configService.get<string>(
+          'database.host',
+          'aws-0-us-east-2.pooler.supabase.com',
+        ),
+        port: configService.get<number>('database.port', 6543),
+        username: configService.get<string>(
+          'database.username',
+          'postgres.laxdyqzawxiouajvvrxe',
+        ),
+        password: configService.get<string>(
+          'database.password',
+          '@Dani2022._.',
+        ),
+        database: configService.get<string>(
+          'database.database',
+          'mapeo_emprendimientos_db',
+        ),
         entities: ALL_ENTITIES,
         autoLoadEntities: true,
         // REGLA CRÍTICA: la base de datos ya existe con el script físico SQL.
         synchronize: false,
         migrationsRun: false,
         logging:
-          configService.get<string>('app.nodeEnv', 'development') === 'development'
+          configService.get<string>('app.nodeEnv', 'development') ===
+          'development'
             ? ['error', 'warn']
             : ['error'],
       }),
@@ -55,6 +73,7 @@ import { UbicacionesModule } from './ubicaciones/ubicaciones.module.js';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
     AuthCommonModule,
     StorageModule,
+    MailModule,
     WhatsappModule,
     AuthModule,
     UsuariosModule,

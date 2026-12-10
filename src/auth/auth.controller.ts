@@ -6,15 +6,18 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Query,
   type RawBodyRequest,
   Req,
 } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
   ApiQuery,
@@ -24,11 +27,17 @@ import {
 } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
-import { CurrentUser, Public, type UsuarioAutenticado } from '../common/auth/index.js';
+import { CurrentUser, Public, Roles, type UsuarioAutenticado } from '../common/auth/index.js';
 import { UsuarioPerfilDto } from '../usuarios/dto/usuario-perfil.dto.js';
 import { UsuariosService } from '../usuarios/usuarios.service.js';
 import { WhatsappService } from '../whatsapp/whatsapp.service.js';
 import { AuthService } from './auth.service.js';
+import {
+  CambiarContrasenaAdminDto,
+  MensajeAuthDto,
+  RecuperarContrasenaAdminDto,
+  RestablecerContrasenaAdminDto,
+} from './dto/admin-password.dto.js';
 import { AdminLoginDto, LoginDto, RefreshDto, RegistroDto, TokensDto } from './dto/auth.dto.js';
 import { CodigoSolicitadoDto, SolicitarCodigoDto } from './dto/solicitar-codigo.dto.js';
 
@@ -94,6 +103,58 @@ export class AuthController {
   @ApiUnauthorizedResponse({ description: 'Credenciales inválidas' })
   adminLogin(@Body() dto: AdminLoginDto): Promise<TokensDto> {
     return this.authService.adminLogin(dto);
+  }
+
+  @Patch('admin/cambiar-contrasena')
+  @Roles('administrador')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Cambiar contraseña del administrador autenticado',
+    description:
+      'Valida la contraseña actual y actualiza el hash en BD. Invalida los refresh tokens previos.',
+  })
+  @ApiOkResponse({ type: MensajeAuthDto })
+  @ApiBadRequestResponse({ description: 'La nueva contraseña es igual a la actual o no cumple requisitos' })
+  @ApiUnauthorizedResponse({ description: 'Contraseña actual incorrecta o token inválido' })
+  @ApiForbiddenResponse({ description: 'Requiere rol administrador' })
+  cambiarContrasenaAdmin(
+    @CurrentUser() admin: UsuarioAutenticado,
+    @Body() dto: CambiarContrasenaAdminDto,
+  ): Promise<MensajeAuthDto> {
+    return this.authService.cambiarContrasenaAdmin(admin.id, dto);
+  }
+
+  @Public()
+  @Throttle(LIMITE_ESTRICTO)
+  @Post('admin/recuperar-contrasena')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Solicitar código de recuperación de contraseña (administrador)',
+    description:
+      'Genera un código de un solo uso válido por 15 minutos guardado con hash en BD y lo envía por correo (MailerService). Responde siempre 200 OK con mensaje genérico.',
+  })
+  @ApiOkResponse({ type: MensajeAuthDto })
+  @ApiTooManyRequestsResponse({ description: 'Límite de solicitudes excedido' })
+  recuperarContrasenaAdmin(@Body() dto: RecuperarContrasenaAdminDto): Promise<MensajeAuthDto> {
+    return this.authService.recuperarContrasenaAdmin(dto);
+  }
+
+  @Public()
+  @Throttle(LIMITE_ESTRICTO)
+  @Post('admin/restablecer-contrasena')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restablecer contraseña de administrador usando código de recuperación',
+    description:
+      'Valida el código de un solo uso y expiración, actualiza la contraseña e invalida refresh tokens previos.',
+  })
+  @ApiOkResponse({ type: MensajeAuthDto })
+  @ApiUnauthorizedResponse({ description: 'Código incorrecto, expirado o ya utilizado' })
+  @ApiTooManyRequestsResponse({ description: 'Código bloqueado tras demasiados intentos fallidos' })
+  restablecerContrasenaAdmin(
+    @Body() dto: RestablecerContrasenaAdminDto,
+  ): Promise<MensajeAuthDto> {
+    return this.authService.restablecerContrasenaAdmin(dto);
   }
 
   @Public()

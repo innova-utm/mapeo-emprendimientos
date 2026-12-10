@@ -1,0 +1,544 @@
+@baseUrl = http://localhost:3000/api/v1
+
+@accessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0ZjNlMGQ0ZC02OTMwLTQ5YmQtODcxNC03OGM5ZjkxYmNlZGEiLCJyb2wiOiJjb25zdW1pZG9yIiwidHlwZSI6InJlZnJlc2giLCJpYXQiOjE3OTY2NzAwMDQsImV4cCI6MTc5NzI3NDgwNH0.-xXbGsSmtYGk-s8QKMkXpqb_NBVCZtORacdaf_AW9Kg"
+
+# IDs de ejemplo: reemplázalos por los UUID devueltos por la API.
+@categoriaEmprendimientoId = 7b5c9f9e-5b1b-4c59-9c9a-3e0d3d48c111
+@categoriaProductoId = 7b5c9f9e-5b1b-4c59-9c9a-3e0d3d48c112
+@provinciaId = 8b5c9f9e-5b1b-4c59-9c9a-3e0d3d48c333
+@cantonId = 9b5c9f9e-5b1b-4c59-9c9a-3e0d3d48c444
+@parroquiaId = ab5c9f9e-5b1b-4c59-9c9a-3e0d3d48c555
+@emprendimientoId = 00000000-0000-4000-8000-000000000001
+@productoId = 00000000-0000-4000-8000-000000000002
+@presentacionId = 00000000-0000-4000-8000-000000000003
+@imagenId = 00000000-0000-4000-8000-000000000004
+@redId = 00000000-0000-4000-8000-000000000005
+@ubicacionId = 00000000-0000-4000-8000-000000000006
+@pedidoId = 00000000-0000-4000-8000-000000000007
+@resenaId = 00000000-0000-4000-8000-000000000008
+@reporteId = 00000000-0000-4000-8000-000000000009
+@documentoLegalId = 1d3c9f9e-5b1b-4c59-9c9a-3e0d3d48c222
+
+### Estado de la API, PostgreSQL y PostGIS
+GET {{baseUrl}}
+
+### Solicitar código OTP por WhatsApp
+# En modo mock, revisa la consola del servidor para obtener el código.
+POST {{baseUrl}}/auth/solicitar-codigo
+Content-Type: application/json
+
+{
+  "telefono": "+593991234567",
+  "proposito": "login"
+}
+
+### Registro de consumidor
+# Usa el código OTP y los IDs de todos los documentos legales activos.
+POST {{baseUrl}}/auth/registro
+Content-Type: application/json
+
+{
+  "nombres": "María",
+  "apellidos": "Pérez",
+  "telefono": "+593991234567",
+  "codigo": "096826",
+  "correo": "maria.p@correo.com",
+  "documentos_aceptados_ids": [
+    "f2a50f8a-c006-4235-a84a-1590f2cac3d3",
+    "0e3f91f2-31af-4d14-89cb-b70eeda9da61"
+  ]
+}
+
+
+### Login de consumidor con código OTP
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "telefono": "+593991234567",
+  "codigo": "182066"
+}
+
+### Login de administrador
+POST {{baseUrl}}/auth/admin/login
+Content-Type: application/json
+
+{
+  "correo": "admin@mapeo.local",
+  "contrasena": "REEMPLAZAR_CON_LA_CONTRASENA"
+}
+
+### Renovar accessToken
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0ZjNlMGQ0ZC02OTMwLTQ5YmQtODcxNC03OGM5ZjkxYmNlZGEiLCJyb2wiOiJjb25zdW1pZG9yIiwidHlwZSI6InJlZnJlc2giLCJpYXQiOjE3OTY2Njk5NzEsImV4cCI6MTc5NzI3NDc3MX0.Vfyn34uqNKAnR6TN7JjUL41c6f3pMnZtVgoIDBR1hvM"
+}
+
+### Obtener perfil del usuario autenticado
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{accessToken}}
+
+### Verificar webhook de WhatsApp de Meta
+GET {{baseUrl}}/auth/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=REEMPLAZAR_TOKEN&hub.challenge=12345
+
+### Recibir webhook de WhatsApp de Meta
+# Requiere la firma X-Hub-Signature-256 válida generada por Meta.
+POST {{baseUrl}}/auth/whatsapp/webhook
+x-hub-signature-256: sha256=REEMPLAZAR_CON_FIRMA_VALIDA
+Content-Type: application/json
+
+{}
+
+### Actualizar perfil del usuario autenticado
+PATCH {{baseUrl}}/usuarios/perfil
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombres": "María",
+  "apellidos": "Pérez",
+  "correo": "maria@correo.com"
+}
+
+### Crear mi emprendimiento
+POST {{baseUrl}}/emprendimientos
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "categoriaId": "{{categoriaEmprendimientoId}}",
+  "nombre": "Café Manabí de Altura",
+  "descripcion": "Productores artesanales de café tostado y molido en Manabí.",
+  "historia": "Nacimos en 2022 apoyando a familias cafetaleras de la zona rural.",
+  "telefonoWhatsapp": "+593991234567"
+}
+
+### Explorar emprendimientos activos
+GET {{baseUrl}}/emprendimientos?page=1&limit=12&q=cafe&categoriaId={{categoriaEmprendimientoId}}&provinciaId={{provinciaId}}&cantonId={{cantonId}}&orden=recientes
+
+### Explorar emprendimientos por proximidad
+GET {{baseUrl}}/emprendimientos?orden=proximidad&lat=-1.0546&lng=-80.4545
+
+### Obtener mi emprendimiento
+GET {{baseUrl}}/emprendimientos/mi-emprendimiento
+Authorization: Bearer {{accessToken}}
+
+### Actualizar mi emprendimiento
+PATCH {{baseUrl}}/emprendimientos/mi-emprendimiento
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Café Manabí de Altura",
+  "descripcion": "Descripción actualizada del negocio.",
+  "estado": "activo"
+}
+
+### Agregar red social a mi emprendimiento
+POST {{baseUrl}}/emprendimientos/mi-emprendimiento/redes
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "plataforma": "instagram",
+  "url": "https://instagram.com/cafemanabi"
+}
+
+### Actualizar una red social
+PATCH {{baseUrl}}/emprendimientos/mi-emprendimiento/redes/{{redId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "plataforma": "tiktok",
+  "url": "https://tiktok.com/@cafemanabi"
+}
+
+### Eliminar una red social
+DELETE {{baseUrl}}/emprendimientos/mi-emprendimiento/redes/{{redId}}
+Authorization: Bearer {{accessToken}}
+
+### Subir imagen de mi emprendimiento
+# Cambia la ruta del archivo por una imagen JPEG, PNG o WebP de máximo 5 MB.
+POST {{baseUrl}}/emprendimientos/mi-emprendimiento/imagenes
+Authorization: Bearer {{accessToken}}
+Content-Type: multipart/form-data; boundary=RestClientBoundary
+
+--RestClientBoundary
+Content-Disposition: form-data; name="esPrincipal"
+
+true
+--RestClientBoundary
+Content-Disposition: form-data; name="file"; filename="emprendimiento.png"
+Content-Type: image/png
+
+< ./uploads/emprendimientos/emprendimiento.png
+--RestClientBoundary--
+
+### Eliminar imagen de mi emprendimiento
+DELETE {{baseUrl}}/emprendimientos/mi-emprendimiento/imagenes/{{imagenId}}
+Authorization: Bearer {{accessToken}}
+
+### Marcar imagen de emprendimiento como principal
+PATCH {{baseUrl}}/emprendimientos/mi-emprendimiento/imagenes/{{imagenId}}/principal
+Authorization: Bearer {{accessToken}}
+
+### Consultar ficha pública por slug o UUID
+GET {{baseUrl}}/emprendimientos/cafe-manabi-de-altura
+
+### Registrar ubicación de mi emprendimiento
+POST {{baseUrl}}/emprendimientos/mi-emprendimiento/ubicaciones
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "cantonId": "{{cantonId}}",
+  "parroquiaId": "{{parroquiaId}}",
+  "nombreSucursal": "Local Matriz Portoviejo",
+  "direccion": "Av. Manabí y Calle Ramos Iduarte",
+  "referencia": "Frente al Parque Las Vegas",
+  "horarioTexto": "Lun-Sáb 09:00 a 18:00",
+  "latitud": -1.0546,
+  "longitud": -80.4545
+}
+
+### Actualizar ubicación de mi emprendimiento
+PATCH {{baseUrl}}/emprendimientos/mi-emprendimiento/ubicaciones/{{ubicacionId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "direccion": "Av. Universitaria km 1.5",
+  "referencia": "Junto a la farmacia",
+  "latitud": -1.0546,
+  "longitud": -80.4545,
+  "estado": "activo"
+}
+
+### Desactivar ubicación de mi emprendimiento
+DELETE {{baseUrl}}/emprendimientos/mi-emprendimiento/ubicaciones/{{ubicacionId}}
+Authorization: Bearer {{accessToken}}
+
+### Consultar marcadores del mapa
+GET {{baseUrl}}/mapa/ubicaciones?lat=-1.0546&lng=-80.4545&radioKm=10&categoriaId={{categoriaEmprendimientoId}}&provinciaId={{provinciaId}}&cantonId={{cantonId}}
+
+### Comprobar estado del servidor y PostGIS
+GET {{baseUrl}}/health
+
+### Listar categorías de emprendimiento activas
+GET {{baseUrl}}/catalogos/categorias-emprendimiento
+
+### Listar categorías de producto activas
+GET {{baseUrl}}/catalogos/categorias-producto
+
+### Listar documentos legales activos
+GET {{baseUrl}}/catalogos/documentos-legales
+
+### Listar provincias
+GET {{baseUrl}}/geografia/provincias
+
+### Listar cantones de una provincia
+GET {{baseUrl}}/geografia/provincias/{{provinciaId}}/cantones
+
+### Listar parroquias de un cantón
+GET {{baseUrl}}/geografia/cantones/{{cantonId}}/parroquias
+
+### Crear producto
+POST {{baseUrl}}/emprendimientos/mi-emprendimiento/productos
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "categoriaId": "{{categoriaProductoId}}",
+  "nombre": "Café tostado de altura",
+  "descripcion": "Café 100% arábico tostado artesanalmente."
+}
+
+### Listar mis productos
+GET {{baseUrl}}/emprendimientos/mi-emprendimiento/productos
+Authorization: Bearer {{accessToken}}
+
+### Editar producto o cambiar su estado
+PATCH {{baseUrl}}/emprendimientos/mi-emprendimiento/productos/{{productoId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Café tostado de altura",
+  "estado": "activo"
+}
+
+### Crear presentación de producto
+# Si requiereCotizacion es false, precio es obligatorio.
+POST {{baseUrl}}/emprendimientos/mi-emprendimiento/productos/{{productoId}}/presentaciones
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Bolsa 250 g",
+  "descripcion": "Molido fino",
+  "requiereCotizacion": false,
+  "precio": 5.5
+}
+
+### Actualizar presentación
+PATCH {{baseUrl}}/emprendimientos/mi-emprendimiento/productos/{{productoId}}/presentaciones/{{presentacionId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Bolsa 500 g",
+  "precio": 10
+}
+
+### Desactivar presentación
+DELETE {{baseUrl}}/emprendimientos/mi-emprendimiento/productos/{{productoId}}/presentaciones/{{presentacionId}}
+Authorization: Bearer {{accessToken}}
+
+### Subir imagen de producto
+# Cambia la ruta del archivo por una imagen JPEG, PNG o WebP de máximo 5 MB.
+POST {{baseUrl}}/emprendimientos/mi-emprendimiento/productos/{{productoId}}/imagenes
+Authorization: Bearer {{accessToken}}
+Content-Type: multipart/form-data; boundary=RestClientBoundary
+
+--RestClientBoundary
+Content-Disposition: form-data; name="esPrincipal"
+
+true
+--RestClientBoundary
+Content-Disposition: form-data; name="file"; filename="producto.png"
+Content-Type: image/png
+
+< ./uploads/productos/producto.png
+--RestClientBoundary--
+
+### Eliminar imagen de producto
+DELETE {{baseUrl}}/emprendimientos/mi-emprendimiento/productos/{{productoId}}/imagenes/{{imagenId}}
+Authorization: Bearer {{accessToken}}
+
+### Marcar imagen de producto como principal
+PATCH {{baseUrl}}/emprendimientos/mi-emprendimiento/productos/{{productoId}}/imagenes/{{imagenId}}/principal
+Authorization: Bearer {{accessToken}}
+
+### Listar productos públicos
+GET {{baseUrl}}/productos?page=1&limit=12&q=cafe&emprendimientoId={{emprendimientoId}}&categoriaId={{categoriaProductoId}}&precioMin=1&precioMax=20
+
+### Consultar detalle público de producto
+GET {{baseUrl}}/productos/{{productoId}}
+
+### Crear pedidos desde el carrito
+POST {{baseUrl}}/pedidos
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "items": [
+    {
+      "presentacionId": "{{presentacionId}}",
+      "cantidad": 2
+    }
+  ],
+  "notasPorEmprendimiento": [
+    {
+      "emprendimientoId": "{{emprendimientoId}}",
+      "nota": "Retiro en la tarde, por favor."
+    }
+  ],
+  "notaComprador": "Contactar antes de la entrega."
+}
+
+### Listar mis pedidos como comprador
+GET {{baseUrl}}/pedidos/mis-pedidos?page=1&limit=12&estado=nuevo
+Authorization: Bearer {{accessToken}}
+
+### Listar pedidos recibidos por mi emprendimiento
+GET {{baseUrl}}/pedidos/recibidos?page=1&limit=12&estado=nuevo
+Authorization: Bearer {{accessToken}}
+
+### Consultar detalle de pedido
+GET {{baseUrl}}/pedidos/{{pedidoId}}
+Authorization: Bearer {{accessToken}}
+
+### Actualizar estado del pedido
+PATCH {{baseUrl}}/pedidos/{{pedidoId}}/estado
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "estado": "confirmado"
+}
+
+### Confirmar recepción del pedido
+PATCH {{baseUrl}}/pedidos/{{pedidoId}}/confirmar-recepcion
+Authorization: Bearer {{accessToken}}
+
+### Agregar emprendimiento a favoritos
+POST {{baseUrl}}/favoritos/emprendimientos/{{emprendimientoId}}
+Authorization: Bearer {{accessToken}}
+
+### Quitar emprendimiento de favoritos
+DELETE {{baseUrl}}/favoritos/emprendimientos/{{emprendimientoId}}
+Authorization: Bearer {{accessToken}}
+
+### Listar emprendimientos favoritos
+GET {{baseUrl}}/favoritos/emprendimientos
+Authorization: Bearer {{accessToken}}
+
+### Agregar producto a favoritos
+POST {{baseUrl}}/favoritos/productos/{{productoId}}
+Authorization: Bearer {{accessToken}}
+
+### Quitar producto de favoritos
+DELETE {{baseUrl}}/favoritos/productos/{{productoId}}
+Authorization: Bearer {{accessToken}}
+
+### Listar productos favoritos
+GET {{baseUrl}}/favoritos/productos
+Authorization: Bearer {{accessToken}}
+
+### Crear reseña verificada desde un pedido
+POST {{baseUrl}}/resenas
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "pedidoId": "{{pedidoId}}",
+  "valoracion": 5,
+  "comentario": "Excelente atención y café recién tostado."
+}
+
+### Editar mi reseña
+PATCH {{baseUrl}}/resenas/{{resenaId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "valoracion": 4,
+  "comentario": "Muy buen producto, entrega puntual."
+}
+
+### Listar reseñas públicas de un emprendimiento
+GET {{baseUrl}}/emprendimientos/{{emprendimientoId}}/resenas?page=1&limit=12
+
+### Crear reporte ciudadano
+POST {{baseUrl}}/reportes
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "emprendimientoId": "{{emprendimientoId}}",
+  "pedidoId": "{{pedidoId}}",
+  "motivo": "incumplimiento_pedido",
+  "descripcion": "Se coordinó la entrega por WhatsApp pero nunca llegó el pedido."
+}
+
+### Listar mis reportes
+GET {{baseUrl}}/reportes/mis-reportes?page=1&limit=12
+Authorization: Bearer {{accessToken}}
+
+### Crear categoría de emprendimiento (administrador)
+POST {{baseUrl}}/admin/categorias-emprendimiento
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Artesanías Manabitas",
+  "descripcion": "Productos elaborados a mano por artesanos ecuatorianos.",
+  "estado": "activo"
+}
+
+### Actualizar categoría de emprendimiento (administrador)
+PATCH {{baseUrl}}/admin/categorias-emprendimiento/{{categoriaEmprendimientoId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Artesanías y Manualidades",
+  "estado": "activo"
+}
+
+### Crear categoría de producto (administrador)
+POST {{baseUrl}}/admin/categorias-producto
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Café y bebidas",
+  "descripcion": "Café tostado, molido y bebidas.",
+  "estado": "activo"
+}
+
+### Actualizar categoría de producto (administrador)
+PATCH {{baseUrl}}/admin/categorias-producto/{{categoriaProductoId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Café y bebidas",
+  "estado": "activo"
+}
+
+### Publicar documento legal (administrador)
+POST {{baseUrl}}/admin/documentos-legales
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "nombre": "Términos y Condiciones de Uso",
+  "tipo": "terminos_uso",
+  "version": "2.0",
+  "contenidoUrl": "https://plataformamapeo.ec/legal/terminos-v2.0.pdf",
+  "estado": "activo",
+  "fechaPublicacion": "2026-04-01T00:00:00.000Z"
+}
+
+### Actualizar documento legal (administrador)
+PATCH {{baseUrl}}/admin/documentos-legales/{{documentoLegalId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "contenidoUrl": "https://plataformamapeo.ec/legal/terminos-v2.0-rev.pdf",
+  "estado": "activo"
+}
+
+### Listar reportes (administrador)
+GET {{baseUrl}}/admin/reportes?page=1&limit=12&estado=pendiente&motivo=incumplimiento_pedido
+Authorization: Bearer {{accessToken}}
+
+### Actualizar estado y resolución de reporte (administrador)
+PATCH {{baseUrl}}/admin/reportes/{{reporteId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "estado": "resuelto",
+  "resolucion": "Se verificó el incidente y se aplicó la medida correspondiente."
+}
+
+### Listar emprendimientos (administrador)
+GET {{baseUrl}}/admin/emprendimientos?page=1&limit=12&estado=activo&categoriaId={{categoriaEmprendimientoId}}&provinciaId={{provinciaId}}&cantonId={{cantonId}}
+Authorization: Bearer {{accessToken}}
+
+### Moderar emprendimiento (administrador)
+POST {{baseUrl}}/admin/emprendimientos/{{emprendimientoId}}/moderar
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "accion": "suspension",
+  "motivo": "Múltiples reportes confirmados de incumplimiento en entregas.",
+  "reporteId": "{{reporteId}}",
+  "cerrarReporte": true,
+  "resolucionReporte": "Reporte cerrado tras suspender el emprendimiento."
+}
+
+### Consultar resumen de estadísticas (administrador)
+GET {{baseUrl}}/admin/estadisticas/resumen
+Authorization: Bearer {{accessToken}}
+
+### Consultar distribución estadística (administrador)
+GET {{baseUrl}}/admin/estadisticas/distribucion
+Authorization: Bearer {{accessToken}}
