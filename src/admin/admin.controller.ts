@@ -35,6 +35,16 @@ import {
   ReporteAdminResponseDto,
 } from './dto/admin-response.dto.js';
 import {
+  ActualizarEstadoResenaAdminDto,
+  EmprendimientoAdminDetalleDto,
+  ListarCategoriasAdminQueryDto,
+  ListarDocumentosLegalesAdminQueryDto,
+  ListarResenasAdminQueryDto,
+  PaginatedResenasAdminDto,
+  PedidoAdminDetalleDto,
+  ResenaAdminItemDto,
+} from './dto/admin-control-operativo.dto.js';
+import {
   ActualizarEstadoUsuarioAdminDto,
   CrearAdministradorDto,
   ListarUsuariosAdminQueryDto,
@@ -51,8 +61,21 @@ export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   // ===========================================================================
-  // Catálogos (RF-ADM-02, RF-ADM-03)
+  // Catálogos (RF-ADM-02, RF-ADM-03, v1.1-B)
   // ===========================================================================
+
+  @Get('categorias-emprendimiento')
+  @ApiOperation({
+    summary: 'Listar todas las categorías de emprendimiento (activas e inactivas)',
+    description:
+      'Listado administrativo completo de categorías de emprendimiento con filtro opcional por estado (activo | inactivo).',
+  })
+  @ApiOkResponse({ type: [CategoriaCatalogoDto] })
+  listarCategoriasEmprendimiento(
+    @Query() query: ListarCategoriasAdminQueryDto,
+  ): Promise<CategoriaCatalogoDto[]> {
+    return this.adminService.listarCategoriasEmprendimiento(query);
+  }
 
   @Post('categorias-emprendimiento')
   @ApiOperation({ summary: 'Crear categoría de emprendimiento (RF-ADM-02)' })
@@ -73,6 +96,19 @@ export class AdminController {
     @Body() dto: UpdateCategoriaAdminDto,
   ): Promise<CategoriaCatalogoDto> {
     return this.adminService.actualizarCategoriaEmprendimiento(id, dto);
+  }
+
+  @Get('categorias-producto')
+  @ApiOperation({
+    summary: 'Listar todas las categorías de producto (activas e inactivas)',
+    description:
+      'Listado administrativo completo de categorías de producto con filtro opcional por estado (activo | inactivo).',
+  })
+  @ApiOkResponse({ type: [CategoriaCatalogoDto] })
+  listarCategoriasProducto(
+    @Query() query: ListarCategoriasAdminQueryDto,
+  ): Promise<CategoriaCatalogoDto[]> {
+    return this.adminService.listarCategoriasProducto(query);
   }
 
   @Post('categorias-producto')
@@ -97,8 +133,21 @@ export class AdminController {
   }
 
   // ===========================================================================
-  // Documentos legales (RF-ADM-10)
+  // Documentos legales (RF-ADM-10, v1.1-B)
   // ===========================================================================
+
+  @Get('documentos-legales')
+  @ApiOperation({
+    summary: 'Listar todas las versiones de documentos legales (activas e inactivas)',
+    description:
+      'Devuelve todas las versiones de documentos legales ordenadas por tipo y fecha/versión descendente, con filtros opcionales por estado y tipo.',
+  })
+  @ApiOkResponse({ type: [DocumentoLegalDto] })
+  listarDocumentosLegales(
+    @Query() query: ListarDocumentosLegalesAdminQueryDto,
+  ): Promise<DocumentoLegalDto[]> {
+    return this.adminService.listarDocumentosLegales(query);
+  }
 
   @Post('documentos-legales')
   @ApiOperation({ summary: 'Publicar nueva versión de documento legal (RF-ADM-10)' })
@@ -159,6 +208,21 @@ export class AdminController {
     @Query() query: ListarEmprendimientosAdminQueryDto,
   ): Promise<PaginatedEmprendimientosAdminDto> {
     return this.adminService.listarEmprendimientos(query);
+  }
+
+  @Get('emprendimientos/:emprendimientoId')
+  @ApiOperation({
+    summary: 'Obtener ficha completa de un emprendimiento para moderación',
+    description:
+      'Devuelve el detalle completo del emprendimiento independientemente de su estado (activo, inactivo o suspendido), incluyendo datos del titular, galería, redes sociales, sucursales con coordenadas, conteo de productos, calificación promedio y últimos reportes.',
+  })
+  @ApiParam({ name: 'emprendimientoId', format: 'uuid' })
+  @ApiOkResponse({ type: EmprendimientoAdminDetalleDto })
+  @ApiNotFoundResponse({ description: 'Emprendimiento no encontrado' })
+  obtenerDetalleEmprendimiento(
+    @Param('emprendimientoId', new ParseUUIDPipe()) emprendimientoId: string,
+  ): Promise<EmprendimientoAdminDetalleDto> {
+    return this.adminService.obtenerDetalleEmprendimiento(emprendimientoId);
   }
 
   @Post('emprendimientos/:emprendimientoId/moderar')
@@ -250,5 +314,51 @@ export class AdminController {
     @Body() dto: ActualizarEstadoUsuarioAdminDto,
   ): Promise<UsuarioAdminItemDto> {
     return this.adminService.actualizarEstadoUsuario(admin.id, usuarioId, dto);
+  }
+
+  // ===========================================================================
+  // Auditoría de pedidos y moderación de reseñas (v1.1-B)
+  // ===========================================================================
+
+  @Get('pedidos/:pedidoId')
+  @ApiOperation({
+    summary: 'Obtener detalle de un pedido para auditoría de reportes',
+    description:
+      'Permite al administrador inspeccionar un pedido (código PED-XXXXXX, estado, fecha, datos del comprador y emprendimiento, nota, total referencial y snapshots de ítems).',
+  })
+  @ApiParam({ name: 'pedidoId', format: 'uuid' })
+  @ApiOkResponse({ type: PedidoAdminDetalleDto })
+  @ApiNotFoundResponse({ description: 'Pedido no encontrado' })
+  obtenerDetallePedido(
+    @Param('pedidoId', new ParseUUIDPipe()) pedidoId: string,
+  ): Promise<PedidoAdminDetalleDto> {
+    return this.adminService.obtenerDetallePedido(pedidoId);
+  }
+
+  @Get('resenas')
+  @ApiOperation({
+    summary: 'Listar reseñas para moderación UGC con paginación y filtros',
+    description:
+      'Lista reseñas de la plataforma con filtros opcionales por emprendimientoId, estado (activo | inactivo) y calificacion (1 a 5).',
+  })
+  @ApiOkResponse({ type: PaginatedResenasAdminDto })
+  listarResenas(@Query() query: ListarResenasAdminQueryDto): Promise<PaginatedResenasAdminDto> {
+    return this.adminService.listarResenas(query);
+  }
+
+  @Patch('resenas/:resenaId/estado')
+  @ApiOperation({
+    summary: 'Ocultar o restaurar una reseña (cumplimiento UGC)',
+    description:
+      'Cambia el estado de una reseña entre activo (visible) e inactivo (oculta) con motivo opcional. Las reseñas inactivas se excluyen automáticamente del listado público y del promedio de calificación.',
+  })
+  @ApiParam({ name: 'resenaId', format: 'uuid' })
+  @ApiOkResponse({ type: ResenaAdminItemDto })
+  @ApiNotFoundResponse({ description: 'Reseña no encontrada' })
+  actualizarEstadoResena(
+    @Param('resenaId', new ParseUUIDPipe()) resenaId: string,
+    @Body() dto: ActualizarEstadoResenaAdminDto,
+  ): Promise<ResenaAdminItemDto> {
+    return this.adminService.actualizarEstadoResena(resenaId, dto);
   }
 }

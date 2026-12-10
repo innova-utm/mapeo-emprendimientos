@@ -414,11 +414,11 @@ export class EmprendimientosService {
         'imagen_principal',
       )
       .addSelect(
-        `COALESCE((SELECT ROUND(AVG(r.valoracion)::numeric, 2) FROM resenas r WHERE r.emprendimiento_id = e.id), 0)`,
+        `COALESCE((SELECT ROUND(AVG(r.valoracion)::numeric, 2) FROM resenas r WHERE r.emprendimiento_id = e.id AND r.estado = 'activo'), 0)`,
         'calificacion_promedio',
       )
       .addSelect(
-        `(SELECT COUNT(*)::int FROM resenas r WHERE r.emprendimiento_id = e.id)`,
+        `(SELECT COUNT(*)::int FROM resenas r WHERE r.emprendimiento_id = e.id AND r.estado = 'activo')`,
         'total_resenas',
       )
       .addSelect(distanciaExpr, 'distancia_km');
@@ -576,7 +576,10 @@ export class EmprendimientosService {
       .select('COALESCE(ROUND(AVG(r.valoracion)::numeric, 2), 0)', 'promedio')
       .addSelect('COUNT(*)::int', 'total')
       .from('resenas', 'r')
-      .where('r.emprendimiento_id = :emprendimientoId', { emprendimientoId })
+      .where('r.emprendimiento_id = :emprendimientoId AND r.estado = :estadoResena', {
+        emprendimientoId,
+        estadoResena: EstadoRegistro.ACTIVO,
+      })
       .getRawOne<{ promedio: string | number; total: string | number }>();
 
     const portada = imagenesOrdenadas.find((img) => img.esPrincipal) ?? null;

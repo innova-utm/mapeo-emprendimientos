@@ -20,8 +20,11 @@ import {
 } from '../common/enums/index.js';
 import { ModeracionEmprendimiento } from '../confianza/entities/moderacion-emprendimiento.entity.js';
 import { Reporte } from '../confianza/entities/reporte.entity.js';
+import { Resena } from '../confianza/entities/resena.entity.js';
 import { CategoriaEmprendimiento } from '../emprendimientos/entities/categoria-emprendimiento.entity.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
+import type { UbicacionResumenDto } from '../emprendimientos/dto/emprendimiento-response.dto.js';
+import { Ubicacion } from '../geografia/entities/ubicacion.entity.js';
 import { Pedido } from '../pedidos/entities/pedido.entity.js';
 import { CategoriaProducto } from '../productos/entities/categoria-producto.entity.js';
 import { Producto } from '../productos/entities/producto.entity.js';
@@ -49,12 +52,39 @@ import type {
   ReporteAdminResponseDto,
 } from './dto/admin-response.dto.js';
 import type {
+  ActualizarEstadoResenaAdminDto,
+  EmprendimientoAdminDetalleDto,
+  ListarCategoriasAdminQueryDto,
+  ListarDocumentosLegalesAdminQueryDto,
+  ListarResenasAdminQueryDto,
+  PaginatedResenasAdminDto,
+  PedidoAdminDetalleDto,
+  ResenaAdminItemDto,
+} from './dto/admin-control-operativo.dto.js';
+import type {
   ActualizarEstadoUsuarioAdminDto,
   CrearAdministradorDto,
   ListarUsuariosAdminQueryDto,
   PaginatedUsuariosAdminDto,
   UsuarioAdminItemDto,
 } from './dto/admin-usuarios.dto.js';
+
+interface UbicacionAdminRawRow {
+  id: string;
+  nombre_sucursal: string | null;
+  direccion: string;
+  referencia: string | null;
+  horario_texto: string | null;
+  estado: EstadoRegistro;
+  latitud: string | number;
+  longitud: string | number;
+  canton_id: string;
+  canton_nombre: string;
+  provincia_id: string;
+  provincia_nombre: string;
+  parroquia_id: string | null;
+  parroquia_nombre: string | null;
+}
 
 function isUniqueViolation(err: unknown): boolean {
   return (
@@ -88,6 +118,12 @@ export class AdminService {
     @Optional()
     @InjectRepository(Rol)
     private readonly rolRepo?: Repository<Rol>,
+    @Optional()
+    @InjectRepository(Resena)
+    private readonly resenaRepo?: Repository<Resena>,
+    @Optional()
+    @InjectRepository(Ubicacion)
+    private readonly ubicacionRepo?: Repository<Ubicacion>,
   ) {}
 
   // ===========================================================================
@@ -545,11 +581,11 @@ export class AdminService {
                 COUNT(DISTINCT r.id)::text AS "totalResenas"
          FROM emprendimientos e
          INNER JOIN pedidos p ON p.emprendimiento_id = e.id AND p.estado = $1
-         LEFT JOIN resenas r ON r.emprendimiento_id = e.id
+         LEFT JOIN resenas r ON r.emprendimiento_id = e.id AND r.estado = $2
          GROUP BY e.id, e.nombre, e.slug
          ORDER BY COUNT(DISTINCT p.id) DESC, AVG(r.valoracion) DESC NULLS LAST
          LIMIT 10`,
-        [EstadoPedido.ENTREGADO],
+        [EstadoPedido.ENTREGADO, EstadoRegistro.ACTIVO],
       ),
     ]);
 
@@ -683,6 +719,339 @@ export class AdminService {
     usuario.estado = dto.estado;
     const guardado = await this.usuarioRepo.save(usuario);
     return this.mapUsuarioAdmin(guardado);
+  }
+
+  // ===========================================================================
+  // Control operativo para el panel administrativo (v1.1-B)
+  // ===========================================================================
+
+  async listarCategoriasEmprendimiento(
+    query: ListarCategoriasAdminQueryDto,
+  ): Promise<CategoriaCatalogoDto[]> {
+    const where = query.estado ? { estado: query.estado } : {};
+    return this.catEmpRepo.find({
+      where,
+      order: { nombre: 'ASC' },
+      select: { id: true, nombre: true, descripcion: true, estado: true },
+    });
+  }
+
+  async listarCategoriasProducto(
+    query: ListarCategoriasAdminQueryDto,
+  ): Promise<CategoriaCatalogoDto[]> {
+    const where = query.estado ? { estado: query.estado } : {};
+    return this.catProdRepo.find({
+      where,
+      order: { nombre: 'ASC' },
+      select: { id: true, nombre: true, descripcion: true, estado: true },
+    });
+  }
+
+  async listarDocumentosLegales(
+    query: ListarDocumentosLegalesAdminQueryDto,
+  ): Promise<DocumentoLegalDto[]> {
+    const qb = this.docLegalRepo
+      .createQueryBuilder('d')
+      .select([
+        'd.id',
+        'd.nombre',
+        'd.tipo',
+        'd.version',
+        'd.contenidoUrl',
+        'd.estado',
+        'd.fechaPublicacion',
+      ])
+      .orderBy('d.tipo', 'ASC')
+      .addOrderBy('d.fechaPublicacion', 'DESC', 'NULLS LAST')
+      .addOrderBy('d.version', 'DESC');
+
+    if (query.estado) {
+      qb.andWhere('d.estado = :estado', { estado: query.estado });
+    }
+    if (query.tipo && query.tipo.length > 0) {
+      qb.andWhere('d.tipo = :tipo', { tipo: query.tipo });
+    }
+
+    return qb.getMany();
+  }
+
+  async obtenerDetalleEmprendimiento(
+    emprendimientoId: string,
+  ): Promise<EmprendimientoAdminDetalleDto> {
+    const emp = await this.empRepo.findOne({
+      where: { id: emprendimientoId },
+      relations: {
+        usuario: true,
+        categoria: true,
+        imagenes: true,
+        redesSociales: true,
+      },
+    });
+    if (!emp) {
+      throw new NotFoundException('Emprendimiento no encontrado');
+    }
+
+    const ubicacionRepo = this.ubicacionRepo ?? this.dataSource.getRepository(Ubicacion);
+    const resenaRepo = this.resenaRepo ?? this.dataSource.getRepository(Resena);
+
+    const [ubicacionesRaw, productoRows, resenaStats, ultimosReportes] = await Promise.all([
+      ubicacionRepo
+        .createQueryBuilder('u')
+        .innerJoin('u.canton', 'c')
+        .innerJoin('c.provincia', 'p')
+        .leftJoin('u.parroquia', 'pa')
+        .select('u.id', 'id')
+        .addSelect('u.nombre_sucursal', 'nombre_sucursal')
+        .addSelect('u.direccion', 'direccion')
+        .addSelect('u.referencia', 'referencia')
+        .addSelect('u.horario_texto', 'horario_texto')
+        .addSelect('u.estado', 'estado')
+        .addSelect('ST_Y(u.coordenadas::geometry)', 'latitud')
+        .addSelect('ST_X(u.coordenadas::geometry)', 'longitud')
+        .addSelect('c.id', 'canton_id')
+        .addSelect('c.nombre', 'canton_nombre')
+        .addSelect('p.id', 'provincia_id')
+        .addSelect('p.nombre', 'provincia_nombre')
+        .addSelect('pa.id', 'parroquia_id')
+        .addSelect('pa.nombre', 'parroquia_nombre')
+        .where('u.emprendimiento_id = :emprendimientoId', { emprendimientoId })
+        .orderBy('u.fecha_creacion', 'ASC')
+        .getRawMany<UbicacionAdminRawRow>(),
+      this.prodRepo
+        .createQueryBuilder('p')
+        .select('p.estado', 'estado')
+        .addSelect('COUNT(p.id)', 'total')
+        .where('p.emprendimiento_id = :emprendimientoId', { emprendimientoId })
+        .groupBy('p.estado')
+        .getRawMany<{ estado: EstadoRegistro; total: string }>(),
+      resenaRepo
+        .createQueryBuilder('r')
+        .select('COALESCE(ROUND(AVG(r.valoracion)::numeric, 2), 0)', 'promedio')
+        .addSelect('COUNT(r.id)::int', 'total')
+        .where('r.emprendimiento_id = :emprendimientoId AND r.estado = :estadoResena', {
+          emprendimientoId,
+          estadoResena: EstadoRegistro.ACTIVO,
+        })
+        .getRawOne<{ promedio: string | number; total: string | number }>(),
+      this.reporteRepo.find({
+        where: { emprendimientoId },
+        relations: { reportadoPorUsuario: true, emprendimiento: true },
+        order: { fechaCreacion: 'DESC' },
+        take: 10,
+      }),
+    ]);
+
+    const imagenesOrdenadas = [...(emp.imagenes ?? [])].sort((a, b) => {
+      if (a.esPrincipal !== b.esPrincipal) return a.esPrincipal ? -1 : 1;
+      return a.fechaCreacion.getTime() - b.fechaCreacion.getTime();
+    });
+    const portada = imagenesOrdenadas.find((img) => img.esPrincipal) ?? null;
+
+    const ubicaciones: UbicacionResumenDto[] = ubicacionesRaw.map((row) => ({
+      id: row.id,
+      nombreSucursal: row.nombre_sucursal,
+      direccion: row.direccion,
+      referencia: row.referencia,
+      horarioTexto: row.horario_texto,
+      latitud: Number(row.latitud),
+      longitud: Number(row.longitud),
+      estado: row.estado,
+      provincia: { id: row.provincia_id, nombre: row.provincia_nombre },
+      canton: { id: row.canton_id, nombre: row.canton_nombre },
+      parroquia: row.parroquia_id
+        ? { id: row.parroquia_id, nombre: row.parroquia_nombre ?? '' }
+        : null,
+    }));
+
+    const prodMap = new Map(productoRows.map((r) => [r.estado, Number(r.total)]));
+    const prodActivos = prodMap.get(EstadoRegistro.ACTIVO) ?? 0;
+    const prodInactivos = prodMap.get(EstadoRegistro.INACTIVO) ?? 0;
+
+    return {
+      id: emp.id,
+      nombre: emp.nombre,
+      slug: emp.slug,
+      descripcion: emp.descripcion,
+      historia: emp.historia,
+      telefonoWhatsapp: emp.telefonoWhatsapp,
+      estado: emp.estado,
+      categoria: {
+        id: emp.categoria?.id ?? emp.categoriaId,
+        nombre: emp.categoria?.nombre ?? '',
+      },
+      titular: {
+        id: emp.usuario?.id ?? emp.usuarioId,
+        nombres: emp.usuario?.nombres ?? '',
+        apellidos: emp.usuario?.apellidos ?? '',
+        nombreCompleto: emp.usuario
+          ? `${emp.usuario.nombres} ${emp.usuario.apellidos}`.trim()
+          : '',
+        telefono: emp.usuario?.telefono ?? '',
+        correo: emp.usuario?.correo ?? null,
+        estado: emp.usuario?.estado ?? EstadoUsuario.ACTIVO,
+      },
+      imagenPrincipal: portada ? portada.url : null,
+      imagenes: imagenesOrdenadas.map((img) => ({
+        id: img.id,
+        url: img.url,
+        esPrincipal: img.esPrincipal,
+        fechaCreacion: img.fechaCreacion,
+      })),
+      redesSociales: (emp.redesSociales ?? []).map((red) => ({
+        id: red.id,
+        plataforma: red.plataforma,
+        url: red.url,
+      })),
+      ubicaciones,
+      conteoProductos: {
+        activos: prodActivos,
+        inactivos: prodInactivos,
+        total: prodActivos + prodInactivos,
+      },
+      calificacionPromedio: Number(resenaStats?.promedio ?? 0),
+      totalResenas: Number(resenaStats?.total ?? 0),
+      ultimosReportes: ultimosReportes.map((r) => this.mapReporteAdmin(r)),
+      fechaCreacion: emp.fechaCreacion,
+      fechaActualizacion: emp.fechaActualizacion,
+    };
+  }
+
+  async obtenerDetallePedido(pedidoId: string): Promise<PedidoAdminDetalleDto> {
+    const pedido = await this.pedidoRepo.findOne({
+      where: { id: pedidoId },
+      relations: {
+        usuario: true,
+        emprendimiento: true,
+        detalles: true,
+      },
+    });
+    if (!pedido) {
+      throw new NotFoundException('Pedido no encontrado');
+    }
+
+    const detalles = (pedido.detalles ?? []).map((d) => ({
+      id: d.id,
+      presentacionId: d.presentacionId,
+      nombreProducto: d.nombreProducto,
+      nombrePresentacion: d.nombrePresentacion,
+      requiereCotizacion: d.requiereCotizacion,
+      precioUnitario: d.precioUnitario !== null ? Number(d.precioUnitario) : null,
+      cantidad: d.cantidad,
+    }));
+
+    return {
+      id: pedido.id,
+      codigoPedido: pedido.codigoPedido,
+      estado: pedido.estado,
+      comprador: {
+        id: pedido.usuario?.id ?? pedido.usuarioId,
+        nombres: pedido.usuario?.nombres ?? '',
+        apellidos: pedido.usuario?.apellidos ?? '',
+        nombreCompleto: pedido.usuario
+          ? `${pedido.usuario.nombres} ${pedido.usuario.apellidos}`.trim()
+          : '',
+        telefono: pedido.usuario?.telefono ?? '',
+        correo: pedido.usuario?.correo ?? null,
+      },
+      emprendimiento: {
+        id: pedido.emprendimiento?.id ?? pedido.emprendimientoId,
+        nombreSnapshot: pedido.nombreEmprendimientoSnapshot,
+        whatsappSnapshot: pedido.whatsappEmprendimientoSnapshot,
+        nombreActual: pedido.emprendimiento?.nombre ?? pedido.nombreEmprendimientoSnapshot,
+        slug: pedido.emprendimiento?.slug ?? '',
+        estado: pedido.emprendimiento?.estado ?? EstadoEmprendimiento.ACTIVO,
+      },
+      notaComprador: pedido.notaComprador,
+      totalReferencial:
+        pedido.totalReferencial !== null ? Number(pedido.totalReferencial) : null,
+      tieneItemsPorCotizar: detalles.some((d) => d.requiereCotizacion),
+      compradorConfirmoRecepcion: pedido.compradorConfirmoRecepcion,
+      fechaConfirmacionComprador: pedido.fechaConfirmacionComprador,
+      detalles,
+      fechaCreacion: pedido.fechaCreacion,
+      fechaActualizacion: pedido.fechaActualizacion,
+    };
+  }
+
+  async listarResenas(query: ListarResenasAdminQueryDto): Promise<PaginatedResenasAdminDto> {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 12;
+    const resenaRepo = this.resenaRepo ?? this.dataSource.getRepository(Resena);
+
+    const qb = resenaRepo
+      .createQueryBuilder('r')
+      .leftJoinAndSelect('r.usuario', 'u')
+      .leftJoinAndSelect('r.emprendimiento', 'e')
+      .orderBy('r.fechaCreacion', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    if (query.emprendimientoId) {
+      qb.andWhere('r.emprendimientoId = :emprendimientoId', {
+        emprendimientoId: query.emprendimientoId,
+      });
+    }
+    if (query.estado) {
+      qb.andWhere('r.estado = :estado', { estado: query.estado });
+    }
+    if (query.calificacion !== undefined) {
+      qb.andWhere('r.valoracion = :calificacion', { calificacion: query.calificacion });
+    }
+
+    const [items, total] = await qb.getManyAndCount();
+
+    return {
+      items: items.map((r) => this.mapResenaAdmin(r)),
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
+  }
+
+  async actualizarEstadoResena(
+    resenaId: string,
+    dto: ActualizarEstadoResenaAdminDto,
+  ): Promise<ResenaAdminItemDto> {
+    const resenaRepo = this.resenaRepo ?? this.dataSource.getRepository(Resena);
+    const resena = await resenaRepo.findOne({
+      where: { id: resenaId },
+      relations: { usuario: true, emprendimiento: true },
+    });
+    if (!resena) {
+      throw new NotFoundException('Reseña no encontrada');
+    }
+
+    resena.estado = dto.estado;
+    if (dto.motivo !== undefined) {
+      resena.motivoModeracion = dto.motivo;
+    } else if (dto.estado === EstadoRegistro.ACTIVO) {
+      resena.motivoModeracion = null;
+    }
+
+    const guardada = await resenaRepo.save(resena);
+    return this.mapResenaAdmin(guardada);
+  }
+
+  private mapResenaAdmin(r: Resena): ResenaAdminItemDto {
+    const autorNombre = r.usuario
+      ? `${r.usuario.nombres} ${r.usuario.apellidos}`.trim()
+      : '';
+
+    return {
+      id: r.id,
+      pedidoId: r.pedidoId,
+      usuarioId: r.usuarioId,
+      autorNombre,
+      emprendimientoId: r.emprendimientoId,
+      emprendimientoNombre: r.emprendimiento?.nombre ?? '',
+      valoracion: r.valoracion,
+      comentario: r.comentario,
+      estado: r.estado,
+      motivoModeracion: r.motivoModeracion,
+      fechaCreacion: r.fechaCreacion,
+      fechaActualizacion: r.fechaActualizacion,
+    };
   }
 
   private mapUsuarioAdmin(u: Usuario): UsuarioAdminItemDto {

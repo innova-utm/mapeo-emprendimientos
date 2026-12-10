@@ -323,6 +323,8 @@ CREATE TABLE resenas (
     emprendimiento_id UUID NOT NULL,
     valoracion INTEGER NOT NULL CHECK (valoracion BETWEEN 1 AND 5),
     comentario TEXT,
+    estado estado_registro NOT NULL DEFAULT 'activo',
+    motivo_moderacion TEXT,
     fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     fecha_actualizacion TIMESTAMPTZ,
     -- Garantiza que quien reseña es exactamente el comprador de ese pedido en esa tienda
@@ -334,6 +336,7 @@ CREATE TABLE resenas (
 
 CREATE INDEX idx_resenas_emprendimiento ON resenas (emprendimiento_id);
 CREATE INDEX idx_resenas_usuario ON resenas (usuario_id);
+CREATE INDEX idx_resenas_estado ON resenas (estado);
 
 CREATE TABLE emprendimientos_favoritos (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

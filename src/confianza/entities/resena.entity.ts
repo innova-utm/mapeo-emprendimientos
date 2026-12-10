@@ -7,6 +7,7 @@ import {
   PrimaryGeneratedColumn,
   type Relation,
 } from 'typeorm';
+import { EstadoRegistro } from '../../common/enums/index.js';
 import { Emprendimiento } from '../../emprendimientos/entities/emprendimiento.entity.js';
 import { Pedido } from '../../pedidos/entities/pedido.entity.js';
 import { Usuario } from '../../usuarios/entities/usuario.entity.js';
@@ -30,6 +31,18 @@ export class Resena {
 
   @Column({ name: 'comentario', type: 'text', nullable: true })
   comentario: string | null;
+
+  @Column({
+    name: 'estado',
+    type: 'enum',
+    enum: EstadoRegistro,
+    enumName: 'estado_registro',
+    default: EstadoRegistro.ACTIVO,
+  })
+  estado: EstadoRegistro;
+
+  @Column({ name: 'motivo_moderacion', type: 'text', nullable: true })
+  motivoModeracion: string | null;
 
   @Column({ name: 'fecha_creacion', type: 'timestamptz', default: () => 'NOW()' })
   fechaCreacion: Date;

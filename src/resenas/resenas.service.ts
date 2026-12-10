@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { EstadoPedido } from '../common/enums/index.js';
+import { EstadoPedido, EstadoRegistro } from '../common/enums/index.js';
 import { Resena } from '../confianza/entities/resena.entity.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
 import { Pedido } from '../pedidos/entities/pedido.entity.js';
@@ -146,7 +146,7 @@ export class ResenasService {
 
     const [[items, total], stats] = await Promise.all([
       this.resenaRepo.findAndCount({
-        where: { emprendimientoId },
+        where: { emprendimientoId, estado: EstadoRegistro.ACTIVO },
         relations: { usuario: true },
         order: { fechaCreacion: 'DESC' },
         skip: (page - 1) * limit,
@@ -156,7 +156,10 @@ export class ResenasService {
         .createQueryBuilder('r')
         .select('AVG(r.valoracion)', 'promedio')
         .addSelect('COUNT(r.id)', 'total')
-        .where('r.emprendimiento_id = :emprendimientoId', { emprendimientoId })
+        .where('r.emprendimiento_id = :emprendimientoId AND r.estado = :estadoResena', {
+          emprendimientoId,
+          estadoResena: EstadoRegistro.ACTIVO,
+        })
         .getRawOne<{ promedio: string | null; total: string }>(),
     ]);
 
