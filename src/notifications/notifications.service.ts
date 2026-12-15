@@ -21,7 +21,7 @@ export interface NotificacionPushPayload {
   tipo?: TipoNotificacion;
   title: string;
   body: string;
-  data?: Record<string, string>;
+  data?: Record<string, unknown>;
 }
 
 export interface ResultadoEnvioPush {
@@ -365,13 +365,15 @@ export class NotificationsService implements OnModuleInit {
   private async enviarATokens(
     tokens: string[],
     payload: NotificacionPushPayload,
-    data: Record<string, string>,
+    data: Record<string, unknown>,
     etiquetaDestino: string,
   ): Promise<ResultadoEnvioPush> {
+    const dataSanitizada = this.normalizarData(data);
+
     if (this.modoActual === 'mock' || !this.messaging) {
       this.logger.log(
         `[MOCK FCM] Push a ${etiquetaDestino} (${tokens.length} dispositivo(s)): ` +
-          `title="${payload.title}" body="${payload.body}" data=${JSON.stringify(data)}`,
+          `title="${payload.title}" body="${payload.body}" data=${JSON.stringify(dataSanitizada)}`,
       );
       return { enviados: tokens.length, fallidos: 0, desactivados: 0, modo: 'mock' };
     }
@@ -388,7 +390,7 @@ export class NotificationsService implements OnModuleInit {
           title: payload.title,
           body: payload.body,
         },
-        data,
+        data: dataSanitizada,
         android: {
           priority: 'high',
         },
@@ -406,17 +408,24 @@ export class NotificationsService implements OnModuleInit {
         enviados += respuesta.successCount;
         fallidos += respuesta.failureCount;
 
-        respuesta.responses.forEach((res, idx) => {
-          if (res.success) return;
-          const code = res.error?.code ?? 'unknown';
-          if (CODIGOS_TOKEN_INVALIDO.has(code)) {
-            tokensInvalidos.push(lote[idx]);
-          } else {
+        if (respuesta.failureCount > 0) {
+          respuesta.responses.forEach((res, idx) => {
+            if (res.success) return;
+            const code = res.error?.code ?? 'unknown';
+            const message = res.error?.message ?? 'sin detalle';
+            const tokenFallido = lote[idx];
+            const tokenResumen =
+              tokenFallido.length > 12 ? `${tokenFallido.slice(0, 12)}...` : tokenFallido;
+
             this.logger.warn(
-              `Error FCM al enviar a ${etiquetaDestino} (código: ${code}): ${res.error?.message ?? 'sin detalle'}`,
+              `Error FCM al enviar a ${etiquetaDestino} (token[${idx}]=${tokenResumen}, código: ${code}): ${message}`,
             );
-          }
-        });
+
+            if (CODIGOS_TOKEN_INVALIDO.has(code)) {
+              tokensInvalidos.push(tokenFallido);
+            }
+          });
+        }
       } catch (error) {
         fallidos += lote.length;
         const detalle = error instanceof Error ? error.message : String(error);
@@ -462,7 +471,7 @@ export class NotificationsService implements OnModuleInit {
     return null;
   }
 
-  private normalizarData(data?: Record<string, string>): Record<string, string> {
+  private normalizarData(data?: Record<string, unknown>): Record<string, string> {
     if (!data) return {};
     const resultado: Record<string, string> = {};
     for (const [clave, valor] of Object.entries(data)) {

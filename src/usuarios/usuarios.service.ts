@@ -353,44 +353,25 @@ export class UsuariosService {
   ): Promise<DispositivoPushResponseDto> {
     await this.cargarUsuarioActivo(usuarioId);
 
-    const existente = await this.dispositivoPushRepo.findOne({
-      where: { token: dto.token },
-    });
-
-    if (existente) {
-      existente.usuarioId = usuarioId;
-      existente.plataforma = dto.plataforma;
-      existente.activo = true;
-      existente.fechaActualizacion = new Date();
-      const actualizado = await this.dispositivoPushRepo.save(existente);
-      return this.aDispositivoPush(actualizado);
-    }
-
-    try {
-      const nuevo = this.dispositivoPushRepo.create({
+    const ahora = new Date();
+    await this.dispositivoPushRepo.upsert(
+      {
         usuarioId,
         token: dto.token,
         plataforma: dto.plataforma,
         activo: true,
-      });
-      const guardado = await this.dispositivoPushRepo.save(nuevo);
-      return this.aDispositivoPush(guardado);
-    } catch (error) {
-      // Condición de carrera: el mismo token se insertó concurrentemente.
-      if ((error as { code?: string }).code === '23505') {
-        const concurrente = await this.dispositivoPushRepo.findOne({
-          where: { token: dto.token },
-        });
-        if (concurrente) {
-          concurrente.usuarioId = usuarioId;
-          concurrente.plataforma = dto.plataforma;
-          concurrente.activo = true;
-          concurrente.fechaActualizacion = new Date();
-          return this.aDispositivoPush(await this.dispositivoPushRepo.save(concurrente));
-        }
-      }
-      throw error;
-    }
+        fechaActualizacion: ahora,
+      },
+      {
+        conflictPaths: ['token'],
+        skipUpdateIfNoValuesChanged: false,
+      },
+    );
+
+    const dispositivo = await this.dispositivoPushRepo.findOneOrFail({
+      where: { token: dto.token },
+    });
+    return this.aDispositivoPush(dispositivo);
   }
 
   async eliminarDispositivoPush(

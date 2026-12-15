@@ -54,6 +54,8 @@ describe('UsuariosService - Seguridad, verificación, cambio de teléfono y elim
     };
     dispositivoPushRepo = {
       findOne: vi.fn().mockResolvedValue(null),
+      findOneOrFail: vi.fn(),
+      upsert: vi.fn().mockResolvedValue({ identifiers: [{ id: 'disp-1' }] }),
       create: vi.fn((x: any) => ({
         id: 'disp-1',
         fechaCreacion: new Date(),
@@ -276,35 +278,57 @@ describe('UsuariosService - Seguridad, verificación, cambio de teléfono y elim
   });
 
   describe('dispositivos push (FCM)', () => {
-    it('registra un nuevo token FCM para el usuario autenticado', async () => {
+    it('registra un nuevo token FCM mediante upsert atómico por token', async () => {
+      const ahora = new Date();
       usuarioRepo.findOne.mockResolvedValueOnce(baseUsuario());
-      dispositivoPushRepo.findOne.mockResolvedValueOnce(null);
+      dispositivoPushRepo.findOneOrFail.mockResolvedValueOnce({
+        id: 'disp-1',
+        usuarioId: baseUsuario().id,
+        token: 'fcm-token-nuevo',
+        plataforma: PlataformaPush.ANDROID,
+        activo: true,
+        fechaCreacion: ahora,
+        fechaActualizacion: ahora,
+      });
 
       const res = await service.registrarDispositivoPush(baseUsuario().id, {
         token: 'fcm-token-nuevo',
         plataforma: PlataformaPush.ANDROID,
       });
 
-      expect(dispositivoPushRepo.create).toHaveBeenCalledWith({
-        usuarioId: baseUsuario().id,
-        token: 'fcm-token-nuevo',
-        plataforma: PlataformaPush.ANDROID,
-        activo: true,
+      expect(dispositivoPushRepo.upsert).toHaveBeenCalledWith(
+        {
+          usuarioId: baseUsuario().id,
+          token: 'fcm-token-nuevo',
+          plataforma: PlataformaPush.ANDROID,
+          activo: true,
+          fechaActualizacion: expect.any(Date),
+        },
+        {
+          conflictPaths: ['token'],
+          skipUpdateIfNoValuesChanged: false,
+        },
+      );
+      expect(dispositivoPushRepo.findOneOrFail).toHaveBeenCalledWith({
+        where: { token: 'fcm-token-nuevo' },
       });
       expect(res.activo).toBe(true);
       expect(res.plataforma).toBe(PlataformaPush.ANDROID);
+      expect(res.fechaActualizacion).toBeInstanceOf(Date);
     });
 
-    it('reasigna y reactiva un token existente si ya estaba registrado en otro usuario o inactivo', async () => {
+    it('reasigna y reactiva un token existente (inactivo o de otro usuario) sin error de duplicado', async () => {
+      const fechaCreacion = new Date('2026-01-01T00:00:00Z');
+      const fechaActualizacion = new Date();
       usuarioRepo.findOne.mockResolvedValueOnce(baseUsuario());
-      dispositivoPushRepo.findOne.mockResolvedValueOnce({
+      dispositivoPushRepo.findOneOrFail.mockResolvedValueOnce({
         id: 'disp-existente',
-        usuarioId: 'otro-usuario',
+        usuarioId: baseUsuario().id,
         token: 'fcm-token-existente',
-        plataforma: PlataformaPush.IOS,
-        activo: false,
-        fechaCreacion: new Date(),
-        fechaActualizacion: null,
+        plataforma: PlataformaPush.WEB,
+        activo: true,
+        fechaCreacion,
+        fechaActualizacion,
       });
 
       const res = await service.registrarDispositivoPush(baseUsuario().id, {
@@ -312,17 +336,23 @@ describe('UsuariosService - Seguridad, verificación, cambio de teléfono y elim
         plataforma: PlataformaPush.WEB,
       });
 
-      expect(dispositivoPushRepo.save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: 'disp-existente',
+      expect(dispositivoPushRepo.upsert).toHaveBeenCalledWith(
+        {
           usuarioId: baseUsuario().id,
+          token: 'fcm-token-existente',
           plataforma: PlataformaPush.WEB,
           activo: true,
-        }),
+          fechaActualizacion: expect.any(Date),
+        },
+        {
+          conflictPaths: ['token'],
+          skipUpdateIfNoValuesChanged: false,
+        },
       );
       expect(res.id).toBe('disp-existente');
       expect(res.activo).toBe(true);
       expect(res.plataforma).toBe(PlataformaPush.WEB);
+      expect(res.fechaActualizacion).toEqual(fechaActualizacion);
     });
 
     it('desactiva el token FCM al cerrar sesión', async () => {

@@ -152,7 +152,7 @@ describe('NotificationsService', () => {
   });
 
   describe('modo fcm (sendEachForMulticast y limpieza de tokens inválidos)', () => {
-    it('envía multicast y desactiva automáticamente tokens no registrados o inválidos', async () => {
+    it('envía multicast con android high priority, registra warn por cada token fallido y desactiva tokens inválidos', async () => {
       const sendEachForMulticast = vi.fn().mockResolvedValue({
         successCount: 1,
         failureCount: 2,
@@ -177,6 +177,7 @@ describe('NotificationsService', () => {
 
       (service as any).modoActual = 'fcm';
       (service as any).messaging = { sendEachForMulticast };
+      const warnSpy = vi.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
 
       dispositivoRepo.find.mockResolvedValueOnce([
         { id: 'd1', token: 'tok-ok' },
@@ -187,7 +188,15 @@ describe('NotificationsService', () => {
       const res = await service.enviarAUsuario('user-1', {
         title: 'Actualización',
         body: 'Tu pedido está confirmado',
-        data: { tipo: 'pedido_estado', pedidoId: 'ped-1', estado: 'confirmado' },
+        data: {
+          tipo: 'pedido_estado',
+          pedidoId: 'ped-1',
+          estado: 'confirmado',
+          intento: 2,
+          urgente: true,
+          campoNulo: null,
+          campoIndefinido: undefined,
+        },
       });
 
       expect(notificacionRepo.save).toHaveBeenCalledTimes(1);
@@ -196,14 +205,73 @@ describe('NotificationsService', () => {
         expect.objectContaining({
           tokens: ['tok-ok', 'tok-expirado', 'tok-temp-err'],
           notification: { title: 'Actualización', body: 'Tu pedido está confirmado' },
-          data: { tipo: 'pedido_estado', pedidoId: 'ped-1', estado: 'confirmado' },
+          data: {
+            tipo: 'pedido_estado',
+            pedidoId: 'ped-1',
+            estado: 'confirmado',
+            intento: '2',
+            urgente: 'true',
+          },
+          android: { priority: 'high' },
         }),
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('messaging/registration-token-not-registered'),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('messaging/internal-error'),
       );
       expect(dispositivoRepo.update).toHaveBeenCalledWith(
         { token: In(['tok-expirado']) },
         { activo: false, fechaActualizacion: expect.any(Date) },
       );
       expect(res).toEqual({ enviados: 1, fallidos: 2, desactivados: 1, modo: 'fcm' });
+    });
+
+    it('enviarAUsuarios sanitiza data a strings, descarta null/undefined y envía android.priority high', async () => {
+      const sendEachForMulticast = vi.fn().mockResolvedValue({
+        successCount: 2,
+        failureCount: 0,
+        responses: [
+          { success: true, messageId: 'msg-1' },
+          { success: true, messageId: 'msg-2' },
+        ],
+      });
+
+      (service as any).modoActual = 'fcm';
+      (service as any).messaging = { sendEachForMulticast };
+
+      dispositivoRepo.find.mockResolvedValueOnce([
+        { id: 'd1', token: 'tok-1' },
+        { id: 'd2', token: 'tok-2' },
+      ]);
+
+      const res = await service.enviarAUsuarios(['u1', 'u2'], {
+        tipo: TipoNotificacion.NUEVO_PRODUCTO,
+        title: 'Nuevo producto',
+        body: 'Publicado ahora',
+        data: {
+          tipo: 'nuevo_producto',
+          precio: 12.5,
+          destacado: false,
+          nulo: null,
+          indefinido: undefined,
+        },
+      });
+
+      expect(sendEachForMulticast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tokens: ['tok-1', 'tok-2'],
+          data: {
+            tipo: 'nuevo_producto',
+            precio: '12.5',
+            destacado: 'false',
+          },
+          android: { priority: 'high' },
+        }),
+      );
+      expect(res).toEqual({ enviados: 2, fallidos: 0, desactivados: 0, modo: 'fcm' });
     });
 
     it('no lanza excepción si FCM falla por red o error inesperado', async () => {
