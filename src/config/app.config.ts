@@ -49,5 +49,6 @@ export const appConfig = registerAs('app', () => {
     mailSmtpPort: parsePositiveInt(process.env.MAIL_SMTP_PORT, 587),
     mailSmtpUser: process.env.MAIL_SMTP_USER ?? '',
     mailSmtpPass: process.env.MAIL_SMTP_PASS ?? '',
+    firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON ?? '',
   };
 });

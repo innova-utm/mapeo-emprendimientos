@@ -14,6 +14,7 @@ import { FavoritosModule } from './favoritos/favoritos.module.js';
 import { ReportesModule } from './reportes/reportes.module.js';
 import { ResenasModule } from './resenas/resenas.module.js';
 import { MailModule } from './mail/mail.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { UsuariosModule } from './usuarios/usuarios.module.js';
 import { WhatsappModule } from './whatsapp/whatsapp.module.js';
 import { AppController } from './app.controller.js';
@@ -66,6 +67,7 @@ import { UbicacionesModule } from './ubicaciones/ubicaciones.module.js';
     AuthCommonModule,
     StorageModule,
     MailModule,
+    NotificationsModule,
     WhatsappModule,
     AuthModule,
     UsuariosModule,

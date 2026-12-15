@@ -4,13 +4,14 @@ import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entit
 import { MailModule } from '../mail/mail.module.js';
 import { WhatsappModule } from '../whatsapp/whatsapp.module.js';
 import { CodigoVerificacion } from './entities/codigo-verificacion.entity.js';
+import { DispositivoPush } from './entities/dispositivo-push.entity.js';
 import { Usuario } from './entities/usuario.entity.js';
 import { UsuariosController } from './usuarios.controller.js';
 import { UsuariosService } from './usuarios.service.js';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Usuario, CodigoVerificacion, Emprendimiento]),
+    TypeOrmModule.forFeature([Usuario, CodigoVerificacion, DispositivoPush, Emprendimiento]),
     MailModule,
     WhatsappModule,
   ],

@@ -13,6 +13,12 @@ import {
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, Roles, type UsuarioAutenticado } from '../common/auth/index.js';
 import {
+  DispositivoPushEliminadoResponseDto,
+  DispositivoPushResponseDto,
+  EliminarDispositivoPushDto,
+  RegistrarDispositivoPushDto,
+} from './dto/dispositivo-push.dto.js';
+import {
   CambioTelefonoSolicitadoDto,
   ConfirmarCambioTelefonoDto,
   ConfirmarCorreoDto,
@@ -154,5 +160,45 @@ export class UsuariosController {
     @CurrentUser() usuario: UsuarioAutenticado,
   ): Promise<CuentaEliminadaResponseDto> {
     return this.usuariosService.eliminarMiCuenta(usuario.id);
+  }
+
+  // ===========================================================================
+  // Dispositivos push (FCM multi-dispositivo, v1.2)
+  // ===========================================================================
+
+  @Post('dispositivos-push')
+  @HttpCode(HttpStatus.OK)
+  @Roles('consumidor', 'emprendedor', 'administrador')
+  @ApiOperation({
+    summary: 'Registrar o actualizar token de dispositivo push (FCM)',
+    description:
+      'Registra el token FCM del dispositivo actual para recibir notificaciones push. Si el token ya existía, lo reasigna al usuario autenticado y lo reactiva.',
+  })
+  @ApiOkResponse({ type: DispositivoPushResponseDto })
+  @ApiBadRequestResponse({ description: 'Token o plataforma inválidos' })
+  @ApiUnauthorizedResponse({ description: 'Token ausente o inválido' })
+  registrarDispositivoPush(
+    @CurrentUser() usuario: UsuarioAutenticado,
+    @Body() dto: RegistrarDispositivoPushDto,
+  ): Promise<DispositivoPushResponseDto> {
+    return this.usuariosService.registrarDispositivoPush(usuario.id, dto);
+  }
+
+  @Delete('dispositivos-push')
+  @HttpCode(HttpStatus.OK)
+  @Roles('consumidor', 'emprendedor', 'administrador')
+  @ApiOperation({
+    summary: 'Desactivar token de dispositivo push al cerrar sesión',
+    description:
+      'Desactiva el token FCM asociado al usuario autenticado para dejar de recibir notificaciones en este dispositivo.',
+  })
+  @ApiOkResponse({ type: DispositivoPushEliminadoResponseDto })
+  @ApiBadRequestResponse({ description: 'Token inválido' })
+  @ApiUnauthorizedResponse({ description: 'Token ausente o inválido' })
+  eliminarDispositivoPush(
+    @CurrentUser() usuario: UsuarioAutenticado,
+    @Body() dto: EliminarDispositivoPushDto,
+  ): Promise<DispositivoPushEliminadoResponseDto> {
+    return this.usuariosService.eliminarDispositivoPush(usuario.id, dto);
   }
 }

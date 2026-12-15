@@ -9,6 +9,7 @@ import {
   CanalVerificacion,
   EstadoEmprendimiento,
   EstadoUsuario,
+  PlataformaPush,
   PropositoVerificacion,
 } from '../common/enums/index.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
@@ -18,6 +19,7 @@ import { UsuariosService } from './usuarios.service.js';
 describe('UsuariosService - Seguridad, verificación, cambio de teléfono y eliminación (v1.1-A)', () => {
   let usuarioRepo: any;
   let codigoRepo: any;
+  let dispositivoPushRepo: any;
   let manager: any;
   let dataSource: any;
   let mailer: any;
@@ -50,6 +52,17 @@ describe('UsuariosService - Seguridad, verificación, cambio de teléfono y elim
       save: vi.fn(async (x: unknown) => x),
       increment: vi.fn(),
     };
+    dispositivoPushRepo = {
+      findOne: vi.fn().mockResolvedValue(null),
+      create: vi.fn((x: any) => ({
+        id: 'disp-1',
+        fechaCreacion: new Date(),
+        fechaActualizacion: null,
+        ...x,
+      })),
+      save: vi.fn(async (x: unknown) => x),
+      update: vi.fn().mockResolvedValue({ affected: 1 }),
+    };
     manager = {
       update: vi.fn().mockResolvedValue({ affected: 1 }),
       findOne: vi.fn().mockResolvedValue(null),
@@ -66,7 +79,14 @@ describe('UsuariosService - Seguridad, verificación, cambio de teléfono y elim
       estaVerificado: vi.fn().mockReturnValue(true),
     };
 
-    service = new UsuariosService(usuarioRepo, codigoRepo, dataSource, mailer, whatsapp);
+    service = new UsuariosService(
+      usuarioRepo,
+      codigoRepo,
+      dispositivoPushRepo,
+      dataSource,
+      mailer,
+      whatsapp,
+    );
   });
 
   describe('verificación de correo electrónico', () => {
@@ -252,6 +272,69 @@ describe('UsuariosService - Seguridad, verificación, cambio de teléfono y elim
         ForbiddenException,
       );
       expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('dispositivos push (FCM)', () => {
+    it('registra un nuevo token FCM para el usuario autenticado', async () => {
+      usuarioRepo.findOne.mockResolvedValueOnce(baseUsuario());
+      dispositivoPushRepo.findOne.mockResolvedValueOnce(null);
+
+      const res = await service.registrarDispositivoPush(baseUsuario().id, {
+        token: 'fcm-token-nuevo',
+        plataforma: PlataformaPush.ANDROID,
+      });
+
+      expect(dispositivoPushRepo.create).toHaveBeenCalledWith({
+        usuarioId: baseUsuario().id,
+        token: 'fcm-token-nuevo',
+        plataforma: PlataformaPush.ANDROID,
+        activo: true,
+      });
+      expect(res.activo).toBe(true);
+      expect(res.plataforma).toBe(PlataformaPush.ANDROID);
+    });
+
+    it('reasigna y reactiva un token existente si ya estaba registrado en otro usuario o inactivo', async () => {
+      usuarioRepo.findOne.mockResolvedValueOnce(baseUsuario());
+      dispositivoPushRepo.findOne.mockResolvedValueOnce({
+        id: 'disp-existente',
+        usuarioId: 'otro-usuario',
+        token: 'fcm-token-existente',
+        plataforma: PlataformaPush.IOS,
+        activo: false,
+        fechaCreacion: new Date(),
+        fechaActualizacion: null,
+      });
+
+      const res = await service.registrarDispositivoPush(baseUsuario().id, {
+        token: 'fcm-token-existente',
+        plataforma: PlataformaPush.WEB,
+      });
+
+      expect(dispositivoPushRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'disp-existente',
+          usuarioId: baseUsuario().id,
+          plataforma: PlataformaPush.WEB,
+          activo: true,
+        }),
+      );
+      expect(res.id).toBe('disp-existente');
+      expect(res.activo).toBe(true);
+      expect(res.plataforma).toBe(PlataformaPush.WEB);
+    });
+
+    it('desactiva el token FCM al cerrar sesión', async () => {
+      const res = await service.eliminarDispositivoPush(baseUsuario().id, {
+        token: 'fcm-token-logout',
+      });
+
+      expect(dispositivoPushRepo.update).toHaveBeenCalledWith(
+        { usuarioId: baseUsuario().id, token: 'fcm-token-logout', activo: true },
+        { activo: false, fechaActualizacion: expect.any(Date) },
+      );
+      expect(res.mensaje).toContain('desactivado');
     });
   });
 });

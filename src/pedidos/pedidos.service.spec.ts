@@ -9,6 +9,7 @@ function presentacion(opts: {
   id: string;
   empId: string;
   empNombre: string;
+  empUsuarioId?: string;
   tel: string;
   precio: string | null;
   cotiza?: boolean;
@@ -28,6 +29,7 @@ function presentacion(opts: {
       emprendimientoId: opts.empId,
       emprendimiento: {
         id: opts.empId,
+        usuarioId: opts.empUsuarioId ?? `titular-${opts.empId}`,
         nombre: opts.empNombre,
         telefonoWhatsapp: opts.tel,
         estado: opts.empEstado ?? EstadoEmprendimiento.ACTIVO,
@@ -40,6 +42,7 @@ describe('PedidosService', () => {
   let manager: any;
   let dataSource: any;
   let pedidoRepo: any;
+  let notificationsService: any;
   let service: PedidosService;
   let contador: number;
 
@@ -60,7 +63,10 @@ describe('PedidosService', () => {
     };
     dataSource = { transaction: vi.fn((cb: any) => cb(manager)) };
     pedidoRepo = { findOne: vi.fn(), update: vi.fn().mockResolvedValue({ affected: 1 }) };
-    service = new PedidosService(pedidoRepo, {} as any, dataSource);
+    notificationsService = {
+      enviarAUsuario: vi.fn().mockResolvedValue({ enviados: 1, fallidos: 0, desactivados: 0, modo: 'mock' }),
+    };
+    service = new PedidosService(pedidoRepo, {} as any, dataSource, notificationsService);
   });
 
   describe('crear (carrito multivendedor)', () => {
@@ -108,6 +114,34 @@ describe('PedidosService', () => {
       const detallesE1 = manager.save.mock.calls.find((c: any[]) => Array.isArray(c[1]))[1];
       expect(detallesE1[0]).toMatchObject({ nombreProducto: 'Prod a', precioUnitario: '5.50', cantidad: 2 });
       expect(detallesE1[1]).toMatchObject({ requiereCotizacion: true, precioUnitario: null });
+
+      // Notificaciones push enviadas a cada titular de emprendimiento.
+      expect(notificationsService.enviarAUsuario).toHaveBeenCalledTimes(2);
+      expect(notificationsService.enviarAUsuario).toHaveBeenCalledWith(
+        'titular-e1',
+        expect.objectContaining({
+          title: 'Nuevo pedido recibido',
+          data: { tipo: 'pedido_nuevo', pedidoId: 'ped-1', codigoPedido: 'PED-000001' },
+        }),
+      );
+      expect(notificationsService.enviarAUsuario).toHaveBeenCalledWith(
+        'titular-e2',
+        expect.objectContaining({
+          title: 'Nuevo pedido recibido',
+          data: { tipo: 'pedido_nuevo', pedidoId: 'ped-2', codigoPedido: 'PED-000002' },
+        }),
+      );
+    });
+
+    it('no falla la creación del pedido si Firebase falla al enviar notificación', async () => {
+      notificationsService.enviarAUsuario.mockRejectedValueOnce(new Error('FCM caído'));
+      manager.find.mockResolvedValue([
+        presentacion({ id: 'a', empId: 'e1', empNombre: 'Café', tel: '+593991111111', precio: '5.00' }),
+      ]);
+
+      const res = await service.crear(USER, { items: [{ presentacionId: 'a', cantidad: 1 }] });
+      expect(res).toHaveLength(1);
+      expect(notificationsService.enviarAUsuario).toHaveBeenCalledTimes(1);
     });
 
     it.each([
@@ -147,6 +181,8 @@ describe('PedidosService', () => {
 
     const pedido = (estado: EstadoPedido, extra: object = {}) => ({
       id: 'p1',
+      codigoPedido: 'PED-000001',
+      nombreEmprendimientoSnapshot: 'Café',
       usuarioId: USER,
       estado,
       detalles: [],
@@ -163,10 +199,22 @@ describe('PedidosService', () => {
       expect(pedidoRepo.update).not.toHaveBeenCalled();
     });
 
-    it('actualiza estado válido y prohíbe a no titulares', async () => {
+    it('actualiza estado válido, notifica al comprador y prohíbe a no titulares', async () => {
       pedidoRepo.findOne.mockResolvedValue(pedido(EstadoPedido.NUEVO));
       await service.actualizarEstado('titular', 'p1', EstadoPedido.CONFIRMADO);
       expect(pedidoRepo.update).toHaveBeenCalledWith({ id: 'p1' }, { estado: EstadoPedido.CONFIRMADO });
+      expect(notificationsService.enviarAUsuario).toHaveBeenCalledWith(
+        USER,
+        expect.objectContaining({
+          title: 'Actualización de tu pedido',
+          data: {
+            tipo: 'pedido_estado',
+            pedidoId: 'p1',
+            estado: EstadoPedido.CONFIRMADO,
+            codigoPedido: 'PED-000001',
+          },
+        }),
+      );
       await expect(
         service.actualizarEstado('otro', 'p1', EstadoPedido.CONFIRMADO),
       ).rejects.toThrow(ForbiddenException);

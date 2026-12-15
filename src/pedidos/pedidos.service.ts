@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -12,6 +13,10 @@ import {
   EstadoRegistro,
 } from '../common/enums/index.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
+import {
+  NotificationsService,
+  type NotificacionPushPayload,
+} from '../notifications/notifications.service.js';
 import { PresentacionProducto } from '../productos/entities/presentacion-producto.entity.js';
 import type {
   CrearPedidoDto,
@@ -33,6 +38,14 @@ import {
 } from './pedidos.utils.js';
 
 const aCentavos = (valor: string | number): number => Math.round(Number(valor) * 100);
+
+const ETIQUETA_ESTADO_PEDIDO: Record<EstadoPedido, string> = {
+  [EstadoPedido.NUEVO]: 'nuevo',
+  [EstadoPedido.CONFIRMADO]: 'confirmado',
+  [EstadoPedido.PREPARANDO]: 'en preparación',
+  [EstadoPedido.ENTREGADO]: 'entregado',
+  [EstadoPedido.CANCELADO]: 'cancelado',
+};
 
 function mapDetalle(d: DetallePedido): DetallePedidoResponseDto {
   return {
@@ -74,11 +87,14 @@ export function mapPedido(p: Pedido, incluirComprador = false): PedidoResponseDt
 
 @Injectable()
 export class PedidosService {
+  private readonly logger = new Logger(PedidosService.name);
+
   constructor(
     @InjectRepository(Pedido) private readonly pedidoRepo: Repository<Pedido>,
     @InjectRepository(Emprendimiento)
     private readonly emprendimientoRepo: Repository<Emprendimiento>,
     private readonly dataSource: DataSource,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   /** RF-PED-03/04, RN-08/09/10, RNF-06: un pedido por emprendimiento dentro de una transacción ACID. */
@@ -90,8 +106,17 @@ export class PedidosService {
     }
     const ids = [...cantidades.keys()];
     const notas = new Map((dto.notasPorEmprendimiento ?? []).map((n) => [n.emprendimientoId, n.nota]));
+    const notificacionesPendientes: Array<{
+      titularUsuarioId: string;
+      pedidoId: string;
+      codigoPedido: string;
+      nombreEmprendimiento: string;
+      cantidadUnidades: number;
+      totalReferencial: number | null;
+      tieneItemsPorCotizar: boolean;
+    }> = [];
 
-    return this.dataSource.transaction(async (manager) => {
+    const pedidosCreados = await this.dataSource.transaction(async (manager) => {
       // Los precios y estados siempre se leen de BD (nunca del cliente).
       const presentaciones = await manager.find(PresentacionProducto, {
         where: { id: In(ids) },
@@ -193,10 +218,46 @@ export class PedidosService {
             },
           ),
         );
+
+        if (emp.usuarioId) {
+          const cantidadUnidades = items.reduce(
+            (acc, i) => acc + (cantidades.get(i.id) as number),
+            0,
+          );
+          notificacionesPendientes.push({
+            titularUsuarioId: emp.usuarioId,
+            pedidoId: creado.id,
+            codigoPedido,
+            nombreEmprendimiento: emp.nombre,
+            cantidadUnidades,
+            totalReferencial: totalCentavos === null ? null : totalCentavos / 100,
+            tieneItemsPorCotizar,
+          });
+        }
       }
 
       return resultado;
     });
+
+    // Envío asíncrono tras confirmar la transacción para no bloquear ni hacer fallar el pedido.
+    for (const notif of notificacionesPendientes) {
+      const resumenUnidades = `${notif.cantidadUnidades} ${notif.cantidadUnidades === 1 ? 'unidad' : 'unidades'}`;
+      const resumenTotal =
+        notif.totalReferencial !== null ? ` · $${notif.totalReferencial.toFixed(2)}` : '';
+      const resumenCotizar = notif.tieneItemsPorCotizar ? ' · con ítems por cotizar' : '';
+
+      this.despacharNotificacion(notif.titularUsuarioId, {
+        title: 'Nuevo pedido recibido',
+        body: `Pedido ${notif.codigoPedido} en ${notif.nombreEmprendimiento} (${resumenUnidades}${resumenTotal}${resumenCotizar}).`,
+        data: {
+          tipo: 'pedido_nuevo',
+          pedidoId: notif.pedidoId,
+          codigoPedido: notif.codigoPedido,
+        },
+      });
+    }
+
+    return pedidosCreados;
   }
 
   /** RF-PED-05 */
@@ -240,7 +301,20 @@ export class PedidosService {
       );
     }
     await this.pedidoRepo.update({ id: pedido.id }, { estado: nuevoEstado });
-    return mapPedido(await this.cargarPedido(pedidoId), true);
+    const actualizado = await this.cargarPedido(pedidoId);
+
+    this.despacharNotificacion(pedido.usuarioId, {
+      title: 'Actualización de tu pedido',
+      body: `Tu pedido ${pedido.codigoPedido} en ${pedido.nombreEmprendimientoSnapshot} ahora está ${ETIQUETA_ESTADO_PEDIDO[nuevoEstado]}.`,
+      data: {
+        tipo: 'pedido_estado',
+        pedidoId: pedido.id,
+        estado: nuevoEstado,
+        codigoPedido: pedido.codigoPedido,
+      },
+    });
+
+    return mapPedido(actualizado, true);
   }
 
   /** RF-PED-08, RN-12 */
@@ -300,5 +374,14 @@ export class PedidosService {
       throw new NotFoundException('No tienes un emprendimiento registrado');
     }
     return emp;
+  }
+
+  private despacharNotificacion(usuarioId: string, payload: NotificacionPushPayload): void {
+    void this.notificationsService.enviarAUsuario(usuarioId, payload).catch((error) => {
+      const detalle = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Error al enviar notificación push (${payload.data?.tipo ?? 'general'}) al usuario ${usuarioId}: ${detalle}`,
+      );
+    });
   }
 }

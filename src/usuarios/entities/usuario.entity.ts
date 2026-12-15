@@ -18,6 +18,7 @@ import { Emprendimiento } from '../../emprendimientos/entities/emprendimiento.en
 import { Pedido } from '../../pedidos/entities/pedido.entity.js';
 import { AceptacionDocumento } from './aceptacion-documento.entity.js';
 import { CodigoVerificacion } from './codigo-verificacion.entity.js';
+import { DispositivoPush } from './dispositivo-push.entity.js';
 import { Rol } from './rol.entity.js';
 
 @Entity({ name: 'usuarios' })
@@ -70,6 +71,9 @@ export class Usuario {
 
   @OneToMany(() => CodigoVerificacion, (codigo) => codigo.usuario)
   codigosVerificacion: Relation<CodigoVerificacion[]>;
+
+  @OneToMany(() => DispositivoPush, (dispositivo) => dispositivo.usuario)
+  dispositivosPush: Relation<DispositivoPush[]>;
 
   @OneToMany(() => AceptacionDocumento, (aceptacion) => aceptacion.usuario)
   aceptacionesDocumentos: Relation<AceptacionDocumento[]>;

@@ -22,6 +22,12 @@ import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entit
 import { MailerService } from '../mail/mailer.service.js';
 import { WhatsappService } from '../whatsapp/whatsapp.service.js';
 import {
+  DispositivoPushEliminadoResponseDto,
+  DispositivoPushResponseDto,
+  EliminarDispositivoPushDto,
+  RegistrarDispositivoPushDto,
+} from './dto/dispositivo-push.dto.js';
+import {
   CambioTelefonoSolicitadoDto,
   ConfirmarCambioTelefonoDto,
   ConfirmarCorreoDto,
@@ -32,6 +38,7 @@ import {
 import { UpdatePerfilDto } from './dto/update-perfil.dto.js';
 import { UsuarioPerfilDto } from './dto/usuario-perfil.dto.js';
 import { CodigoVerificacion } from './entities/codigo-verificacion.entity.js';
+import { DispositivoPush } from './entities/dispositivo-push.entity.js';
 import { Usuario } from './entities/usuario.entity.js';
 
 const BCRYPT_ROUNDS = 10;
@@ -48,6 +55,8 @@ export class UsuariosService {
     @InjectRepository(Usuario) private readonly usuarioRepo: Repository<Usuario>,
     @InjectRepository(CodigoVerificacion)
     private readonly codigoRepo: Repository<CodigoVerificacion>,
+    @InjectRepository(DispositivoPush)
+    private readonly dispositivoPushRepo: Repository<DispositivoPush>,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly mailer: MailerService,
     private readonly whatsapp: WhatsappService,
@@ -313,6 +322,12 @@ export class UsuariosService {
         { fechaUtilizacion: new Date() },
       );
 
+      await manager.update(
+        DispositivoPush,
+        { usuarioId: usuario.id, activo: true },
+        { activo: false },
+      );
+
       const emprendimiento = await manager.findOne(Emprendimiento, {
         where: { usuarioId: usuario.id },
       });
@@ -326,6 +341,67 @@ export class UsuariosService {
     });
 
     return { mensaje: 'Tu cuenta ha sido eliminada correctamente.' };
+  }
+
+  // ===========================================================================
+  // Dispositivos push (FCM multi-dispositivo, v1.2)
+  // ===========================================================================
+
+  async registrarDispositivoPush(
+    usuarioId: string,
+    dto: RegistrarDispositivoPushDto,
+  ): Promise<DispositivoPushResponseDto> {
+    await this.cargarUsuarioActivo(usuarioId);
+
+    const existente = await this.dispositivoPushRepo.findOne({
+      where: { token: dto.token },
+    });
+
+    if (existente) {
+      existente.usuarioId = usuarioId;
+      existente.plataforma = dto.plataforma;
+      existente.activo = true;
+      existente.fechaActualizacion = new Date();
+      const actualizado = await this.dispositivoPushRepo.save(existente);
+      return this.aDispositivoPush(actualizado);
+    }
+
+    try {
+      const nuevo = this.dispositivoPushRepo.create({
+        usuarioId,
+        token: dto.token,
+        plataforma: dto.plataforma,
+        activo: true,
+      });
+      const guardado = await this.dispositivoPushRepo.save(nuevo);
+      return this.aDispositivoPush(guardado);
+    } catch (error) {
+      // Condición de carrera: el mismo token se insertó concurrentemente.
+      if ((error as { code?: string }).code === '23505') {
+        const concurrente = await this.dispositivoPushRepo.findOne({
+          where: { token: dto.token },
+        });
+        if (concurrente) {
+          concurrente.usuarioId = usuarioId;
+          concurrente.plataforma = dto.plataforma;
+          concurrente.activo = true;
+          concurrente.fechaActualizacion = new Date();
+          return this.aDispositivoPush(await this.dispositivoPushRepo.save(concurrente));
+        }
+      }
+      throw error;
+    }
+  }
+
+  async eliminarDispositivoPush(
+    usuarioId: string,
+    dto: EliminarDispositivoPushDto,
+  ): Promise<DispositivoPushEliminadoResponseDto> {
+    await this.dispositivoPushRepo.update(
+      { usuarioId, token: dto.token, activo: true },
+      { activo: false, fechaActualizacion: new Date() },
+    );
+    return { mensaje: 'Dispositivo push desactivado correctamente.' };
   }
 
   // ===========================================================================
@@ -415,6 +491,16 @@ export class UsuariosService {
       throw new NotFoundException('Usuario no encontrado');
     }
     return usuario;
+  }
+
+  private aDispositivoPush(dispositivo: DispositivoPush): DispositivoPushResponseDto {
+    return {
+      id: dispositivo.id,
+      plataforma: dispositivo.plataforma,
+      activo: dispositivo.activo,
+      fechaCreacion: dispositivo.fechaCreacion,
+      fechaActualizacion: dispositivo.fechaActualizacion,
+    };
   }
 
   private aPerfil(usuario: Usuario): UsuarioPerfilDto {

@@ -19,6 +19,7 @@ import { PresentacionProducto } from '../productos/entities/presentacion-product
 import { Producto } from '../productos/entities/producto.entity.js';
 import { AceptacionDocumento } from '../usuarios/entities/aceptacion-documento.entity.js';
 import { CodigoVerificacion } from '../usuarios/entities/codigo-verificacion.entity.js';
+import { DispositivoPush } from '../usuarios/entities/dispositivo-push.entity.js';
 import { DocumentoLegal } from '../usuarios/entities/documento-legal.entity.js';
 import { Rol } from '../usuarios/entities/rol.entity.js';
 import { Usuario } from '../usuarios/entities/usuario.entity.js';
@@ -27,6 +28,7 @@ export const ALL_ENTITIES = [
   Rol,
   Usuario,
   CodigoVerificacion,
+  DispositivoPush,
   DocumentoLegal,
   AceptacionDocumento,
   CategoriaEmprendimiento,

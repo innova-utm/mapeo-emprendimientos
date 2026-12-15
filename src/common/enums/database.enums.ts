@@ -56,3 +56,9 @@ export enum AccionModeracion {
   SUSPENSION = 'suspension',
   REACTIVACION = 'reactivacion',
 }
+
+export enum PlataformaPush {
+  ANDROID = 'android',
+  IOS = 'ios',
+  WEB = 'web',
+}

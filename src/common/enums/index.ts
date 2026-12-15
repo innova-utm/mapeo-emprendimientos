@@ -7,5 +7,6 @@ export {
   EstadoReporte,
   EstadoUsuario,
   MotivoReporte,
+  PlataformaPush,
   PropositoVerificacion,
 } from './database.enums.js';
