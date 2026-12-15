@@ -226,13 +226,32 @@ describe('PedidosService', () => {
       expect(pedidoRepo.update).not.toHaveBeenCalled();
     });
 
-    it('confirma recepción solo para el comprador', async () => {
+    it('confirma recepción solo para el comprador y notifica al titular vendedor', async () => {
       pedidoRepo.findOne.mockResolvedValue(pedido(EstadoPedido.ENTREGADO));
       await service.confirmarRecepcion(USER, 'p1');
       expect(pedidoRepo.update).toHaveBeenCalledWith(
         { id: 'p1' },
         { compradorConfirmoRecepcion: true, fechaConfirmacionComprador: expect.any(Date) },
       );
+      expect(notificationsService.enviarAUsuario).toHaveBeenCalledWith(
+        'titular',
+        expect.objectContaining({
+          tipo: 'pedido_confirmado',
+          data: {
+            tipo: 'pedido_confirmado',
+            pedidoId: 'p1',
+          },
+        }),
+      );
+
+      // Si ya estaba confirmado, no duplica la notificación.
+      notificationsService.enviarAUsuario.mockClear();
+      pedidoRepo.findOne.mockResolvedValue(
+        pedido(EstadoPedido.ENTREGADO, { compradorConfirmoRecepcion: true }),
+      );
+      await service.confirmarRecepcion(USER, 'p1');
+      expect(notificationsService.enviarAUsuario).not.toHaveBeenCalled();
+
       await expect(service.confirmarRecepcion('otro', 'p1')).rejects.toThrow(ForbiddenException);
     });
 

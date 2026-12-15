@@ -156,6 +156,96 @@ describe('AdminService - moderarEmprendimiento', () => {
       }),
     ).rejects.toThrow(NotFoundException);
   });
+
+  it('notifica al titular tras moderar el emprendimiento y al reportante al cambiar estado de reporte', async () => {
+    const notificationsService = {
+      enviarAUsuario: vi.fn().mockResolvedValue({ enviados: 1, fallidos: 0, desactivados: 0, modo: 'mock' }),
+    };
+    const reporteRepo = {
+      findOne: vi.fn(),
+      save: vi.fn(async (v: any) => v),
+    };
+    const serviceConNotif = new AdminService(
+      {} as any,
+      {} as any,
+      {} as any,
+      reporteRepo as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      dataSource,
+      undefined,
+      undefined,
+      undefined,
+      notificationsService as any,
+    );
+
+    manager.findOne.mockResolvedValueOnce({
+      id: EMP_ID,
+      usuarioId: 'titular-1',
+      nombre: 'Café Andino',
+      estado: EstadoEmprendimiento.ACTIVO,
+    });
+
+    await serviceConNotif.moderarEmprendimiento(ADMIN_ID, EMP_ID, {
+      accion: AccionModeracion.SUSPENSION,
+      motivo: 'Incumplimiento grave',
+    });
+
+    expect(notificationsService.enviarAUsuario).toHaveBeenCalledWith(
+      'titular-1',
+      expect.objectContaining({
+        tipo: 'emprendimiento_moderado',
+        data: {
+          tipo: 'emprendimiento_moderado',
+          emprendimientoId: EMP_ID,
+          estado: EstadoEmprendimiento.SUSPENDIDO,
+        },
+      }),
+    );
+
+    reporteRepo.findOne.mockResolvedValueOnce({
+      id: REPORTE_ID,
+      reportadoPor: 'reporter-1',
+      emprendimientoId: EMP_ID,
+      emprendimiento: { nombre: 'Café Andino', estado: EstadoEmprendimiento.SUSPENDIDO },
+      estado: EstadoReporte.PENDIENTE,
+      resolucion: null,
+    });
+
+    await serviceConNotif.actualizarReporte(ADMIN_ID, REPORTE_ID, {
+      estado: EstadoReporte.RESUELTO,
+      resolucion: 'Se aplicó sanción',
+    });
+
+    expect(notificationsService.enviarAUsuario).toHaveBeenCalledWith(
+      'reporter-1',
+      expect.objectContaining({
+        tipo: 'reporte_actualizado',
+        data: {
+          tipo: 'reporte_actualizado',
+          reporteId: REPORTE_ID,
+          estado: EstadoReporte.RESUELTO,
+        },
+      }),
+    );
+
+    // Si el estado no cambia, no vuelve a notificar.
+    notificationsService.enviarAUsuario.mockClear();
+    reporteRepo.findOne.mockResolvedValueOnce({
+      id: REPORTE_ID,
+      reportadoPor: 'reporter-1',
+      emprendimientoId: EMP_ID,
+      estado: EstadoReporte.RESUELTO,
+      resolucion: 'Se aplicó sanción',
+    });
+    await serviceConNotif.actualizarReporte(ADMIN_ID, REPORTE_ID, {
+      estado: EstadoReporte.RESUELTO,
+      resolucion: 'Actualización interna',
+    });
+    expect(notificationsService.enviarAUsuario).not.toHaveBeenCalled();
+  });
 });
 
 describe('AdminController - protección de rutas administrativas', () => {

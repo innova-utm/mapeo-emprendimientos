@@ -9,4 +9,6 @@ export {
   MotivoReporte,
   PlataformaPush,
   PropositoVerificacion,
+  SeccionNotificacion,
+  TipoNotificacion,
 } from './database.enums.js';

@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { EstadoRegistro } from '../common/enums/index.js';
+import { EstadoEmprendimiento, EstadoRegistro } from '../common/enums/index.js';
 import { ProductosService, validarPrecioPresentacion } from './productos.service.js';
 
 describe('validarPrecioPresentacion (RNF-06 / chk_presentaciones_precio)', () => {
@@ -67,5 +67,103 @@ describe('ProductosService.crearPresentacion', () => {
       service.crearPresentacion('u', 'prod-1', { nombre: 'x', requiereCotizacion: false }),
     ).rejects.toThrow(BadRequestException);
     expect(presentacionRepo.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProductosService.crear (notificación a favoritos)', () => {
+  let productoRepo: any;
+  let categoriaRepo: any;
+  let emprendimientoRepo: any;
+  let favoritoRepo: any;
+  let notificationsService: any;
+  let service: ProductosService;
+
+  beforeEach(() => {
+    productoRepo = {
+      create: vi.fn((x: unknown) => x),
+      save: vi.fn(async (x: any) => ({ id: 'prod-1', ...x })),
+      findOne: vi.fn().mockResolvedValue({
+        id: 'prod-1',
+        nombre: 'Miel pura',
+        descripcion: null,
+        estado: EstadoRegistro.ACTIVO,
+        categoriaId: 'cat-1',
+        categoria: { id: 'cat-1', nombre: 'Alimentos' },
+        presentaciones: [],
+        imagenes: [],
+        fechaCreacion: new Date(),
+        fechaActualizacion: null,
+      }),
+    };
+    categoriaRepo = { findOne: vi.fn().mockResolvedValue({ id: 'cat-1', estado: EstadoRegistro.ACTIVO }) };
+    emprendimientoRepo = { findOne: vi.fn() };
+    favoritoRepo = { find: vi.fn().mockResolvedValue([]) };
+    notificationsService = {
+      enviarAUsuarios: vi.fn().mockResolvedValue({ enviados: 2, fallidos: 0, desactivados: 0, modo: 'mock' }),
+    };
+
+    service = new ProductosService(
+      productoRepo,
+      {} as any,
+      {} as any,
+      categoriaRepo,
+      emprendimientoRepo,
+      {} as any,
+      {} as any,
+      favoritoRepo,
+      notificationsService,
+    );
+  });
+
+  it('notifica en lote a usuarios con el emprendimiento en favoritos excluyendo al titular cuando está activo', async () => {
+    emprendimientoRepo.findOne.mockResolvedValue({
+      id: 'emp-1',
+      usuarioId: 'titular-1',
+      nombre: 'Apiario Sur',
+      estado: EstadoEmprendimiento.ACTIVO,
+    });
+    favoritoRepo.find.mockResolvedValue([
+      { usuarioId: 'titular-1' },
+      { usuarioId: 'fan-1' },
+      { usuarioId: 'fan-2' },
+    ]);
+
+    await service.crear('titular-1', {
+      categoriaId: 'cat-1',
+      nombre: 'Miel pura',
+    });
+
+    // Esperar microtask del disparo fire-and-forget.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(notificationsService.enviarAUsuarios).toHaveBeenCalledWith(
+      ['fan-1', 'fan-2'],
+      expect.objectContaining({
+        tipo: 'nuevo_producto',
+        data: {
+          tipo: 'nuevo_producto',
+          productoId: 'prod-1',
+          emprendimientoId: 'emp-1',
+        },
+      }),
+    );
+  });
+
+  it('no notifica si el emprendimiento no está activo', async () => {
+    emprendimientoRepo.findOne.mockResolvedValue({
+      id: 'emp-1',
+      usuarioId: 'titular-1',
+      nombre: 'Apiario Sur',
+      estado: EstadoEmprendimiento.INACTIVO,
+    });
+
+    await service.crear('titular-1', {
+      categoriaId: 'cat-1',
+      nombre: 'Miel pura',
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(favoritoRepo.find).not.toHaveBeenCalled();
+    expect(notificationsService.enviarAUsuarios).not.toHaveBeenCalled();
   });
 });

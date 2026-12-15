@@ -15,6 +15,7 @@ import { ProductoFavorito } from '../../confianza/entities/producto-favorito.ent
 import { Reporte } from '../../confianza/entities/reporte.entity.js';
 import { Resena } from '../../confianza/entities/resena.entity.js';
 import { Emprendimiento } from '../../emprendimientos/entities/emprendimiento.entity.js';
+import { Notificacion } from '../../notifications/entities/notificacion.entity.js';
 import { Pedido } from '../../pedidos/entities/pedido.entity.js';
 import { AceptacionDocumento } from './aceptacion-documento.entity.js';
 import { CodigoVerificacion } from './codigo-verificacion.entity.js';
@@ -74,6 +75,9 @@ export class Usuario {
 
   @OneToMany(() => DispositivoPush, (dispositivo) => dispositivo.usuario)
   dispositivosPush: Relation<DispositivoPush[]>;
+
+  @OneToMany(() => Notificacion, (notificacion) => notificacion.usuario)
+  notificaciones: Relation<Notificacion[]>;
 
   @OneToMany(() => AceptacionDocumento, (aceptacion) => aceptacion.usuario)
   aceptacionesDocumentos: Relation<AceptacionDocumento[]>;

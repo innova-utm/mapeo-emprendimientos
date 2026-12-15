@@ -11,6 +11,7 @@ import {
   EstadoEmprendimiento,
   EstadoPedido,
   EstadoRegistro,
+  TipoNotificacion,
 } from '../common/enums/index.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
 import {
@@ -331,6 +332,18 @@ export class PedidosService {
         { id: pedido.id },
         { compradorConfirmoRecepcion: true, fechaConfirmacionComprador: new Date() },
       );
+
+      if (pedido.emprendimiento?.usuarioId) {
+        this.despacharNotificacion(pedido.emprendimiento.usuarioId, {
+          tipo: TipoNotificacion.PEDIDO_CONFIRMADO,
+          title: 'Recepción de pedido confirmada',
+          body: `El comprador confirmó la recepción del pedido ${pedido.codigoPedido} en ${pedido.nombreEmprendimientoSnapshot}.`,
+          data: {
+            tipo: TipoNotificacion.PEDIDO_CONFIRMADO,
+            pedidoId: pedido.id,
+          },
+        });
+      }
     }
     return mapPedido(await this.cargarPedido(pedidoId));
   }

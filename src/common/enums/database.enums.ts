@@ -62,3 +62,21 @@ export enum PlataformaPush {
   IOS = 'ios',
   WEB = 'web',
 }
+
+export enum TipoNotificacion {
+  PEDIDO_NUEVO = 'pedido_nuevo',
+  PEDIDO_ESTADO = 'pedido_estado',
+  PEDIDO_CONFIRMADO = 'pedido_confirmado',
+  EMPRENDIMIENTO_MODERADO = 'emprendimiento_moderado',
+  NUEVA_RESENA = 'nueva_resena',
+  REPORTE_ACTUALIZADO = 'reporte_actualizado',
+  NUEVO_PRODUCTO = 'nuevo_producto',
+}
+
+export enum SeccionNotificacion {
+  PEDIDOS_RECIBIDOS = 'pedidosRecibidos',
+  MIS_PEDIDOS = 'misPedidos',
+  FAVORITOS = 'favoritos',
+  MIS_REPORTES = 'misReportes',
+  MI_TIENDA = 'miTienda',
+}

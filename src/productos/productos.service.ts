@@ -1,8 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { EstadoEmprendimiento, EstadoRegistro } from '../common/enums/index.js';
+import { EstadoEmprendimiento, EstadoRegistro, TipoNotificacion } from '../common/enums/index.js';
+import { EmprendimientoFavorito } from '../confianza/entities/emprendimiento-favorito.entity.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import type { ArchivoSubido } from '../storage/storage.interface.js';
 import { StorageService } from '../storage/storage.service.js';
 import type {
@@ -97,6 +99,8 @@ export function mapProducto(p: Producto, soloPresentacionesActivas = false): Pro
 
 @Injectable()
 export class ProductosService {
+  private readonly logger = new Logger(ProductosService.name);
+
   constructor(
     @InjectRepository(Producto) private readonly productoRepo: Repository<Producto>,
     @InjectRepository(PresentacionProducto)
@@ -108,6 +112,11 @@ export class ProductosService {
     private readonly emprendimientoRepo: Repository<Emprendimiento>,
     private readonly dataSource: DataSource,
     private readonly storageService: StorageService,
+    @Optional()
+    @InjectRepository(EmprendimientoFavorito)
+    private readonly favoritoRepo?: Repository<EmprendimientoFavorito>,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -126,6 +135,16 @@ export class ProductosService {
         estado: EstadoRegistro.ACTIVO,
       }),
     );
+
+    if (emp.estado === EstadoEmprendimiento.ACTIVO) {
+      void this.notificarNuevoProductoAFavoritos(emp, guardado, usuarioId).catch((error) => {
+        const detalle = error instanceof Error ? error.message : String(error);
+        this.logger.error(
+          `Error al notificar nuevo producto ${guardado.id} a seguidores del emprendimiento ${emp.id}: ${detalle}`,
+        );
+      });
+    }
+
     return this.obtenerProductoPropio(emp.id, guardado.id);
   }
 
@@ -407,5 +426,39 @@ export class ProductosService {
     if (!categoria) {
       throw new BadRequestException('La categoría de producto no existe o no está activa');
     }
+  }
+
+  private async notificarNuevoProductoAFavoritos(
+    emp: Emprendimiento,
+    producto: Producto,
+    titularUsuarioId: string,
+  ): Promise<void> {
+    if (!this.favoritoRepo || !this.notificationsService) return;
+
+    const favoritos = await this.favoritoRepo.find({
+      where: { emprendimientoId: emp.id },
+      select: { usuarioId: true },
+    });
+
+    const destinatarios = [
+      ...new Set(
+        favoritos
+          .map((f) => f.usuarioId)
+          .filter((id) => Boolean(id) && id !== titularUsuarioId && id !== emp.usuarioId),
+      ),
+    ];
+
+    if (destinatarios.length === 0) return;
+
+    await this.notificationsService.enviarAUsuarios(destinatarios, {
+      tipo: TipoNotificacion.NUEVO_PRODUCTO,
+      title: `Nuevo producto en ${emp.nombre}`,
+      body: `${emp.nombre} publicó "${producto.nombre}".`,
+      data: {
+        tipo: TipoNotificacion.NUEVO_PRODUCTO,
+        productoId: producto.id,
+        emprendimientoId: emp.id,
+      },
+    });
   }
 }

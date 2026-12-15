@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -17,6 +18,7 @@ import {
   EstadoRegistro,
   EstadoReporte,
   EstadoUsuario,
+  TipoNotificacion,
 } from '../common/enums/index.js';
 import { ModeracionEmprendimiento } from '../confianza/entities/moderacion-emprendimiento.entity.js';
 import { Reporte } from '../confianza/entities/reporte.entity.js';
@@ -25,6 +27,10 @@ import { CategoriaEmprendimiento } from '../emprendimientos/entities/categoria-e
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
 import type { UbicacionResumenDto } from '../emprendimientos/dto/emprendimiento-response.dto.js';
 import { Ubicacion } from '../geografia/entities/ubicacion.entity.js';
+import {
+  NotificationsService,
+  type NotificacionPushPayload,
+} from '../notifications/notifications.service.js';
 import { Pedido } from '../pedidos/entities/pedido.entity.js';
 import { CategoriaProducto } from '../productos/entities/categoria-producto.entity.js';
 import { Producto } from '../productos/entities/producto.entity.js';
@@ -97,6 +103,8 @@ function isUniqueViolation(err: unknown): boolean {
 
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger(AdminService.name);
+
   constructor(
     @InjectRepository(CategoriaEmprendimiento)
     private readonly catEmpRepo: Repository<CategoriaEmprendimiento>,
@@ -124,6 +132,8 @@ export class AdminService {
     @Optional()
     @InjectRepository(Ubicacion)
     private readonly ubicacionRepo?: Repository<Ubicacion>,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   // ===========================================================================
@@ -306,6 +316,7 @@ export class AdminService {
       throw new NotFoundException('Reporte no encontrado');
     }
 
+    const estadoAnterior = reporte.estado;
     reporte.estado = dto.estado;
     if (dto.resolucion !== undefined) {
       reporte.resolucion = dto.resolucion;
@@ -319,6 +330,23 @@ export class AdminService {
     }
 
     const guardado = await this.reporteRepo.save(reporte);
+
+    if (estadoAnterior !== dto.estado && reporte.reportadoPor) {
+      const etiquetaEstado = this.etiquetaEstadoReporte(guardado.estado);
+      const nombreEmp = reporte.emprendimiento?.nombre;
+      const contextoEmp = nombreEmp ? ` sobre ${nombreEmp}` : '';
+      this.despacharNotificacion(reporte.reportadoPor, {
+        tipo: TipoNotificacion.REPORTE_ACTUALIZADO,
+        title: 'Actualización de tu reporte',
+        body: `Tu reporte${contextoEmp} pasó a estado ${etiquetaEstado}.`,
+        data: {
+          tipo: TipoNotificacion.REPORTE_ACTUALIZADO,
+          reporteId: guardado.id,
+          estado: guardado.estado,
+        },
+      });
+    }
+
     return this.mapReporteAdmin(guardado);
   }
 
@@ -386,13 +414,18 @@ export class AdminService {
     emprendimientoId: string,
     dto: ModerarEmprendimientoDto,
   ): Promise<ModeracionResponseDto> {
-    return this.dataSource.transaction(async (manager) => {
+    let titularUsuarioId: string | null = null;
+    let nombreEmprendimiento = '';
+
+    const resultado = await this.dataSource.transaction(async (manager) => {
       const emp = await manager.findOne(Emprendimiento, {
         where: { id: emprendimientoId },
       });
       if (!emp) {
         throw new NotFoundException('Emprendimiento no encontrado');
       }
+      titularUsuarioId = emp.usuarioId ?? null;
+      nombreEmprendimiento = emp.nombre ?? '';
 
       let reporteVinculado: Reporte | null = null;
       if (dto.reporteId) {
@@ -454,6 +487,26 @@ export class AdminService {
         reporteCerrado,
       };
     });
+
+    if (titularUsuarioId) {
+      const { title, body } = this.construirTextoModeracion(
+        dto.accion,
+        nombreEmprendimiento,
+        dto.motivo,
+      );
+      this.despacharNotificacion(titularUsuarioId, {
+        tipo: TipoNotificacion.EMPRENDIMIENTO_MODERADO,
+        title,
+        body,
+        data: {
+          tipo: TipoNotificacion.EMPRENDIMIENTO_MODERADO,
+          emprendimientoId,
+          estado: resultado.estadoEmprendimientoActual,
+        },
+      });
+    }
+
+    return resultado;
   }
 
   // ===========================================================================
@@ -1091,5 +1144,55 @@ export class AdminService {
       fechaCreacion: r.fechaCreacion,
       fechaResolucion: r.fechaResolucion,
     };
+  }
+
+  private etiquetaEstadoReporte(estado: EstadoReporte): string {
+    switch (estado) {
+      case EstadoReporte.PENDIENTE:
+        return 'pendiente';
+      case EstadoReporte.EN_REVISION:
+        return 'en revisión';
+      case EstadoReporte.RESUELTO:
+        return 'resuelto';
+      case EstadoReporte.DESCARTADO:
+        return 'descartado';
+    }
+  }
+
+  private construirTextoModeracion(
+    accion: AccionModeracion,
+    nombreEmprendimiento: string,
+    motivo: string,
+  ): { title: string; body: string } {
+    const nombre = nombreEmprendimiento || 'tu emprendimiento';
+    const motivoRecortado = motivo.trim().length > 160 ? `${motivo.trim().slice(0, 157)}...` : motivo.trim();
+
+    switch (accion) {
+      case AccionModeracion.SUSPENSION:
+        return {
+          title: 'Emprendimiento suspendido',
+          body: `${nombre} fue suspendido por moderación. Motivo: ${motivoRecortado}`,
+        };
+      case AccionModeracion.REACTIVACION:
+        return {
+          title: 'Emprendimiento reactivado',
+          body: `${nombre} ha sido reactivado y vuelve a estar visible. Motivo: ${motivoRecortado}`,
+        };
+      case AccionModeracion.ADVERTENCIA:
+        return {
+          title: 'Advertencia de moderación',
+          body: `${nombre} recibió una advertencia de moderación. Motivo: ${motivoRecortado}`,
+        };
+    }
+  }
+
+  private despacharNotificacion(usuarioId: string, payload: NotificacionPushPayload): void {
+    if (!this.notificationsService) return;
+    void this.notificationsService.enviarAUsuario(usuarioId, payload).catch((error) => {
+      const detalle = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Error al enviar notificación (${payload.tipo ?? payload.data?.tipo ?? 'general'}) al usuario ${usuarioId}: ${detalle}`,
+      );
+    });
   }
 }

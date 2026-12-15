@@ -11,6 +11,7 @@ import { Canton } from '../geografia/entities/canton.entity.js';
 import { Parroquia } from '../geografia/entities/parroquia.entity.js';
 import { Provincia } from '../geografia/entities/provincia.entity.js';
 import { Ubicacion } from '../geografia/entities/ubicacion.entity.js';
+import { Notificacion } from '../notifications/entities/notificacion.entity.js';
 import { DetallePedido } from '../pedidos/entities/detalle-pedido.entity.js';
 import { Pedido } from '../pedidos/entities/pedido.entity.js';
 import { CategoriaProducto } from '../productos/entities/categoria-producto.entity.js';
@@ -29,6 +30,7 @@ export const ALL_ENTITIES = [
   Usuario,
   CodigoVerificacion,
   DispositivoPush,
+  Notificacion,
   DocumentoLegal,
   AceptacionDocumento,
   CategoriaEmprendimiento,

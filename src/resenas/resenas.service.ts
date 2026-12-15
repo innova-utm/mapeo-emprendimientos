@@ -3,13 +3,19 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { EstadoPedido, EstadoRegistro } from '../common/enums/index.js';
+import { EstadoPedido, EstadoRegistro, TipoNotificacion } from '../common/enums/index.js';
 import { Resena } from '../confianza/entities/resena.entity.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
+import {
+  NotificationsService,
+  type NotificacionPushPayload,
+} from '../notifications/notifications.service.js';
 import { Pedido } from '../pedidos/entities/pedido.entity.js';
 import type { CreateResenaDto, ListarResenasQueryDto, UpdateResenaDto } from './dto/resena.dto.js';
 import type { PaginatedResenasDto, ResenaResponseDto } from './dto/resena-response.dto.js';
@@ -25,6 +31,8 @@ function isUniqueViolation(err: unknown): boolean {
 
 @Injectable()
 export class ResenasService {
+  private readonly logger = new Logger(ResenasService.name);
+
   constructor(
     @InjectRepository(Resena)
     private readonly resenaRepo: Repository<Resena>,
@@ -32,11 +40,14 @@ export class ResenasService {
     private readonly pedidoRepo: Repository<Pedido>,
     @InjectRepository(Emprendimiento)
     private readonly empRepo: Repository<Emprendimiento>,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   async crear(usuarioId: string, dto: CreateResenaDto): Promise<ResenaResponseDto> {
     const pedido = await this.pedidoRepo.findOne({
       where: { id: dto.pedidoId },
+      relations: { emprendimiento: true },
     });
 
     if (!pedido) {
@@ -82,6 +93,31 @@ export class ResenasService {
       where: { id: guardada.id },
       relations: { usuario: true },
     });
+
+    const titularUsuarioId = pedido.emprendimiento?.usuarioId;
+    if (titularUsuarioId) {
+      const extracto = dto.comentario?.trim()
+        ? dto.comentario.trim().length > 120
+          ? `${dto.comentario.trim().slice(0, 117)}...`
+          : dto.comentario.trim()
+        : null;
+      const nombreEmp = pedido.emprendimiento?.nombre ?? pedido.nombreEmprendimientoSnapshot ?? '';
+      const contextoEmp = nombreEmp ? ` en ${nombreEmp}` : '';
+      const body = extracto
+        ? `Calificación ${dto.valoracion}/5${contextoEmp}: "${extracto}"`
+        : `Recibiste una calificación de ${dto.valoracion}/5${contextoEmp}.`;
+
+      this.despacharNotificacion(titularUsuarioId, {
+        tipo: TipoNotificacion.NUEVA_RESENA,
+        title: 'Nueva reseña recibida',
+        body,
+        data: {
+          tipo: TipoNotificacion.NUEVA_RESENA,
+          emprendimientoId: pedido.emprendimientoId,
+          resenaId: guardada.id,
+        },
+      });
+    }
 
     return this.mapResena(completa ?? guardada);
   }
@@ -196,5 +232,15 @@ export class ResenasService {
       fechaCreacion: r.fechaCreacion,
       fechaActualizacion: r.fechaActualizacion,
     };
+  }
+
+  private despacharNotificacion(usuarioId: string, payload: NotificacionPushPayload): void {
+    if (!this.notificationsService) return;
+    void this.notificationsService.enviarAUsuario(usuarioId, payload).catch((error) => {
+      const detalle = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Error al enviar notificación (${payload.tipo ?? payload.data?.tipo ?? 'general'}) al usuario ${usuarioId}: ${detalle}`,
+      );
+    });
   }
 }

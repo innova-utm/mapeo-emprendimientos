@@ -143,4 +143,58 @@ describe('ResenasService', () => {
     ).rejects.toThrow(ForbiddenException);
     expect(resenaRepo.update).not.toHaveBeenCalled();
   });
+
+  it('notifica al titular del emprendimiento al crear una nueva reseña', async () => {
+    const notificationsService = {
+      enviarAUsuario: vi.fn().mockResolvedValue({ enviados: 1, fallidos: 0, desactivados: 0, modo: 'mock' }),
+    };
+    const serviceConNotif = new ResenasService(
+      resenaRepo,
+      pedidoRepo,
+      empRepo,
+      notificationsService as any,
+    );
+
+    pedidoRepo.findOne.mockResolvedValue({
+      id: PEDIDO_ID,
+      usuarioId: USER_ID,
+      emprendimientoId: EMP_ID,
+      estado: EstadoPedido.ENTREGADO,
+      compradorConfirmoRecepcion: true,
+      emprendimiento: { id: EMP_ID, usuarioId: 'titular-1', nombre: 'Café Andino' },
+    });
+    resenaRepo.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'res-1',
+        pedidoId: PEDIDO_ID,
+        usuarioId: USER_ID,
+        emprendimientoId: EMP_ID,
+        valoracion: 5,
+        comentario: 'Excelente servicio',
+        fechaCreacion: new Date(),
+        fechaActualizacion: null,
+        usuario: { nombres: 'Ana', apellidos: 'Vera' },
+      });
+
+    await serviceConNotif.crear(USER_ID, {
+      pedidoId: PEDIDO_ID,
+      valoracion: 5,
+      comentario: 'Excelente servicio',
+    });
+
+    expect(notificationsService.enviarAUsuario).toHaveBeenCalledWith(
+      'titular-1',
+      expect.objectContaining({
+        tipo: 'nueva_resena',
+        title: 'Nueva reseña recibida',
+        body: expect.stringContaining('5/5'),
+        data: {
+          tipo: 'nueva_resena',
+          emprendimientoId: EMP_ID,
+          resenaId: 'res-1',
+        },
+      }),
+    );
+  });
 });

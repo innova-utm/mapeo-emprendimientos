@@ -1,14 +1,24 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getMessaging, type Messaging, type MulticastMessage } from 'firebase-admin/messaging';
 import { In, Repository } from 'typeorm';
+import { SeccionNotificacion, TipoNotificacion } from '../common/enums/index.js';
 import { DispositivoPush } from '../usuarios/entities/dispositivo-push.entity.js';
+import type {
+  ListarNotificacionesQueryDto,
+  MarcarTodasLeidasResponseDto,
+  NotificacionResponseDto,
+  PaginatedNotificacionesDto,
+  ResumenNoLeidasResponseDto,
+} from './dto/notificacion.dto.js';
+import { Notificacion } from './entities/notificacion.entity.js';
 
 export type NotificationsMode = 'fcm' | 'mock';
 
 export interface NotificacionPushPayload {
+  tipo?: TipoNotificacion;
   title: string;
   body: string;
   data?: Record<string, string>;
@@ -22,6 +32,23 @@ export interface ResultadoEnvioPush {
 }
 
 const FCM_MAX_TOKENS_POR_LOTE = 500;
+const DB_MAX_INSERTS_POR_LOTE = 500;
+
+const TIPOS_NOTIFICACION_VALIDOS = new Set<string>(Object.values(TipoNotificacion));
+
+export const TIPOS_POR_SECCION: Record<SeccionNotificacion, TipoNotificacion[]> = {
+  [SeccionNotificacion.PEDIDOS_RECIBIDOS]: [
+    TipoNotificacion.PEDIDO_NUEVO,
+    TipoNotificacion.PEDIDO_CONFIRMADO,
+  ],
+  [SeccionNotificacion.MIS_PEDIDOS]: [TipoNotificacion.PEDIDO_ESTADO],
+  [SeccionNotificacion.FAVORITOS]: [TipoNotificacion.NUEVO_PRODUCTO],
+  [SeccionNotificacion.MIS_REPORTES]: [TipoNotificacion.REPORTE_ACTUALIZADO],
+  [SeccionNotificacion.MI_TIENDA]: [
+    TipoNotificacion.EMPRENDIMIENTO_MODERADO,
+    TipoNotificacion.NUEVA_RESENA,
+  ],
+};
 
 const CODIGOS_TOKEN_INVALIDO = new Set<string>([
   'messaging/registration-token-not-registered',
@@ -90,6 +117,8 @@ export class NotificationsService implements OnModuleInit {
     private readonly configService: ConfigService,
     @InjectRepository(DispositivoPush)
     private readonly dispositivoRepo: Repository<DispositivoPush>,
+    @InjectRepository(Notificacion)
+    private readonly notificacionRepo: Repository<Notificacion>,
   ) {}
 
   get modo(): NotificationsMode {
@@ -131,13 +160,17 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /**
-   * Envía una notificación push a todos los dispositivos activos del usuario mediante
-   * `sendEachForMulticast`. Desactiva automáticamente tokens inválidos o expirados.
+   * Persiste la notificación en `notificaciones` y envía push a todos los dispositivos
+   * activos del usuario mediante `sendEachForMulticast`.
+   * Desactiva automáticamente tokens inválidos o expirados.
    */
   async enviarAUsuario(
     usuarioId: string,
     payload: NotificacionPushPayload,
   ): Promise<ResultadoEnvioPush> {
+    const data = this.normalizarData(payload.data);
+    await this.persistirHistorial([usuarioId], payload, data);
+
     const dispositivos = await this.dispositivoRepo.find({
       where: { usuarioId, activo: true },
       select: { id: true, token: true },
@@ -149,11 +182,195 @@ export class NotificationsService implements OnModuleInit {
       return { enviados: 0, fallidos: 0, desactivados: 0, modo: this.modoActual };
     }
 
-    const data = this.normalizarData(payload.data);
+    return this.enviarATokens(tokens, payload, data, `usuario ${usuarioId}`);
+  }
 
+  /**
+   * Envío en lote: persiste el registro de notificación para cada usuario en `notificaciones`
+   * y despacha push FCM multicast a todos sus dispositivos activos en lotes de hasta 500 tokens.
+   */
+  async enviarAUsuarios(
+    usuarioIds: string[],
+    payload: NotificacionPushPayload,
+  ): Promise<ResultadoEnvioPush> {
+    const idsUnicos = [...new Set(usuarioIds.filter((id) => typeof id === 'string' && id.length > 0))];
+    if (idsUnicos.length === 0) {
+      return { enviados: 0, fallidos: 0, desactivados: 0, modo: this.modoActual };
+    }
+
+    const data = this.normalizarData(payload.data);
+    await this.persistirHistorial(idsUnicos, payload, data);
+
+    const dispositivos = await this.dispositivoRepo.find({
+      where: { usuarioId: In(idsUnicos), activo: true },
+      select: { id: true, token: true },
+    });
+
+    const tokens = [...new Set(dispositivos.map((d) => d.token).filter((t) => t.length > 0))];
+    if (tokens.length === 0) {
+      this.logger.debug(`Ninguno de los ${idsUnicos.length} usuario(s) tiene dispositivos push activos.`);
+      return { enviados: 0, fallidos: 0, desactivados: 0, modo: this.modoActual };
+    }
+
+    return this.enviarATokens(tokens, payload, data, `${idsUnicos.length} usuario(s)`);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Historial y contadores de no leídas (API /api/v1/notificaciones)
+  // ---------------------------------------------------------------------------
+
+  async listarPorUsuario(
+    usuarioId: string,
+    query: ListarNotificacionesQueryDto,
+  ): Promise<PaginatedNotificacionesDto> {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+
+    const [items, total] = await this.notificacionRepo.findAndCount({
+      where: { usuarioId },
+      order: { fechaCreacion: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+
+    return {
+      items: items.map((n) => this.mapNotificacion(n)),
+      total,
+      page,
+      limit,
+      totalPages: total === 0 ? 0 : Math.ceil(total / limit),
+    };
+  }
+
+  async obtenerResumenNoLeidas(usuarioId: string): Promise<ResumenNoLeidasResponseDto> {
+    const rows = await this.notificacionRepo
+      .createQueryBuilder('n')
+      .select('n.tipo', 'tipo')
+      .addSelect('COUNT(*)', 'cantidad')
+      .where('n.usuario_id = :usuarioId AND n.leida = false', { usuarioId })
+      .groupBy('n.tipo')
+      .getRawMany<{ tipo: TipoNotificacion; cantidad: string | number }>();
+
+    const resumen: ResumenNoLeidasResponseDto = {
+      total: 0,
+      pedidosRecibidos: 0,
+      misPedidos: 0,
+      favoritos: 0,
+      misReportes: 0,
+      miTienda: 0,
+    };
+
+    for (const row of rows) {
+      const count = Number(row.cantidad) || 0;
+      resumen.total += count;
+      switch (row.tipo) {
+        case TipoNotificacion.PEDIDO_NUEVO:
+        case TipoNotificacion.PEDIDO_CONFIRMADO:
+          resumen.pedidosRecibidos += count;
+          break;
+        case TipoNotificacion.PEDIDO_ESTADO:
+          resumen.misPedidos += count;
+          break;
+        case TipoNotificacion.NUEVO_PRODUCTO:
+          resumen.favoritos += count;
+          break;
+        case TipoNotificacion.REPORTE_ACTUALIZADO:
+          resumen.misReportes += count;
+          break;
+        case TipoNotificacion.EMPRENDIMIENTO_MODERADO:
+        case TipoNotificacion.NUEVA_RESENA:
+          resumen.miTienda += count;
+          break;
+      }
+    }
+
+    return resumen;
+  }
+
+  async marcarComoLeida(
+    usuarioId: string,
+    notificacionId: string,
+  ): Promise<NotificacionResponseDto> {
+    const notificacion = await this.notificacionRepo.findOne({
+      where: { id: notificacionId, usuarioId },
+    });
+
+    if (!notificacion) {
+      throw new NotFoundException('Notificación no encontrada');
+    }
+
+    if (!notificacion.leida) {
+      await this.notificacionRepo.update({ id: notificacion.id, usuarioId }, { leida: true });
+      notificacion.leida = true;
+    }
+
+    return this.mapNotificacion(notificacion);
+  }
+
+  async marcarTodasComoLeidas(
+    usuarioId: string,
+    seccion?: SeccionNotificacion,
+  ): Promise<MarcarTodasLeidasResponseDto> {
+    const where: Record<string, unknown> = { usuarioId, leida: false };
+    if (seccion) {
+      where.tipo = In(TIPOS_POR_SECCION[seccion]);
+    }
+
+    const resultado = await this.notificacionRepo.update(where, { leida: true });
+    return { actualizadas: resultado.affected ?? 0 };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers privados
+  // ---------------------------------------------------------------------------
+
+  private async persistirHistorial(
+    usuarioIds: string[],
+    payload: NotificacionPushPayload,
+    dataNormalizada: Record<string, string>,
+  ): Promise<void> {
+    const tipo = this.resolverTipo(payload, dataNormalizada);
+    if (!tipo) {
+      this.logger.warn(
+        `No se pudo persistir historial de notificación sin tipo válido (title="${payload.title}").`,
+      );
+      return;
+    }
+
+    const dataParaGuardar = Object.keys(dataNormalizada).length > 0 ? dataNormalizada : null;
+
+    try {
+      for (let i = 0; i < usuarioIds.length; i += DB_MAX_INSERTS_POR_LOTE) {
+        const loteIds = usuarioIds.slice(i, i + DB_MAX_INSERTS_POR_LOTE);
+        const entidades = loteIds.map((usuarioId) =>
+          this.notificacionRepo.create({
+            usuarioId,
+            tipo,
+            titulo: payload.title,
+            cuerpo: payload.body,
+            data: dataParaGuardar,
+            leida: false,
+          }),
+        );
+        await this.notificacionRepo.save(entidades);
+      }
+    } catch (error) {
+      const detalle = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `No se pudo persistir historial de notificación (${tipo}) para ${usuarioIds.length} usuario(s): ${detalle}`,
+      );
+    }
+  }
+
+  private async enviarATokens(
+    tokens: string[],
+    payload: NotificacionPushPayload,
+    data: Record<string, string>,
+    etiquetaDestino: string,
+  ): Promise<ResultadoEnvioPush> {
     if (this.modoActual === 'mock' || !this.messaging) {
       this.logger.log(
-        `[MOCK FCM] Push a usuario ${usuarioId} (${tokens.length} dispositivo(s)): ` +
+        `[MOCK FCM] Push a ${etiquetaDestino} (${tokens.length} dispositivo(s)): ` +
           `title="${payload.title}" body="${payload.body}" data=${JSON.stringify(data)}`,
       );
       return { enviados: tokens.length, fallidos: 0, desactivados: 0, modo: 'mock' };
@@ -196,7 +413,7 @@ export class NotificationsService implements OnModuleInit {
             tokensInvalidos.push(lote[idx]);
           } else {
             this.logger.warn(
-              `Error FCM al enviar a usuario ${usuarioId} (código: ${code}): ${res.error?.message ?? 'sin detalle'}`,
+              `Error FCM al enviar a ${etiquetaDestino} (código: ${code}): ${res.error?.message ?? 'sin detalle'}`,
             );
           }
         });
@@ -204,7 +421,7 @@ export class NotificationsService implements OnModuleInit {
         fallidos += lote.length;
         const detalle = error instanceof Error ? error.message : String(error);
         this.logger.error(
-          `Error inesperado invocando FCM sendEachForMulticast para usuario ${usuarioId}: ${detalle}`,
+          `Error inesperado invocando FCM sendEachForMulticast para ${etiquetaDestino}: ${detalle}`,
         );
       }
     }
@@ -216,12 +433,12 @@ export class NotificationsService implements OnModuleInit {
           { activo: false, fechaActualizacion: new Date() },
         );
         this.logger.log(
-          `Desactivados ${tokensInvalidos.length} token(s) FCM inválidos o expirados para usuario ${usuarioId}.`,
+          `Desactivados ${tokensInvalidos.length} token(s) FCM inválidos o expirados para ${etiquetaDestino}.`,
         );
       } catch (error) {
         const detalle = error instanceof Error ? error.message : String(error);
         this.logger.error(
-          `No se pudieron desactivar tokens FCM inválidos para usuario ${usuarioId}: ${detalle}`,
+          `No se pudieron desactivar tokens FCM inválidos para ${etiquetaDestino}: ${detalle}`,
         );
       }
     }
@@ -234,6 +451,17 @@ export class NotificationsService implements OnModuleInit {
     };
   }
 
+  private resolverTipo(
+    payload: NotificacionPushPayload,
+    dataNormalizada: Record<string, string>,
+  ): TipoNotificacion | null {
+    const candidato = payload.tipo ?? dataNormalizada.tipo;
+    if (candidato && TIPOS_NOTIFICACION_VALIDOS.has(candidato)) {
+      return candidato as TipoNotificacion;
+    }
+    return null;
+  }
+
   private normalizarData(data?: Record<string, string>): Record<string, string> {
     if (!data) return {};
     const resultado: Record<string, string> = {};
@@ -243,5 +471,17 @@ export class NotificationsService implements OnModuleInit {
       }
     }
     return resultado;
+  }
+
+  private mapNotificacion(n: Notificacion): NotificacionResponseDto {
+    return {
+      id: n.id,
+      tipo: n.tipo,
+      titulo: n.titulo,
+      cuerpo: n.cuerpo,
+      data: n.data ?? null,
+      leida: n.leida,
+      fechaCreacion: n.fechaCreacion,
+    };
   }
 }
