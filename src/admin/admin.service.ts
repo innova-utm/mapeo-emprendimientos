@@ -343,6 +343,7 @@ export class AdminService {
           tipo: TipoNotificacion.REPORTE_ACTUALIZADO,
           reporteId: guardado.id,
           estado: guardado.estado,
+          ...(guardado.resolucion ? { resolucion: guardado.resolucion } : {}),
         },
       });
     }
@@ -494,6 +495,8 @@ export class AdminService {
         nombreEmprendimiento,
         dto.motivo,
       );
+      const accionNotif = resultado.accion ?? dto.accion;
+      const motivoNotif = resultado.motivo ?? dto.motivo;
       this.despacharNotificacion(titularUsuarioId, {
         tipo: TipoNotificacion.EMPRENDIMIENTO_MODERADO,
         title,
@@ -501,7 +504,10 @@ export class AdminService {
         data: {
           tipo: TipoNotificacion.EMPRENDIMIENTO_MODERADO,
           emprendimientoId,
+          emprendimientoNombre: nombreEmprendimiento,
+          ...(accionNotif ? { accion: accionNotif } : {}),
           estado: resultado.estadoEmprendimientoActual,
+          ...(motivoNotif ? { motivo: motivoNotif } : {}),
         },
       });
     }

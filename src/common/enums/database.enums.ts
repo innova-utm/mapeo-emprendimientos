@@ -71,6 +71,7 @@ export enum TipoNotificacion {
   NUEVA_RESENA = 'nueva_resena',
   REPORTE_ACTUALIZADO = 'reporte_actualizado',
   NUEVO_PRODUCTO = 'nuevo_producto',
+  NUEVO_FAVORITO = 'nuevo_favorito',
 }
 
 export enum SeccionNotificacion {

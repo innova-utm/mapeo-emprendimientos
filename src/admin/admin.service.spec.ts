@@ -200,7 +200,10 @@ describe('AdminService - moderarEmprendimiento', () => {
         data: {
           tipo: 'emprendimiento_moderado',
           emprendimientoId: EMP_ID,
+          emprendimientoNombre: 'Café Andino',
+          accion: AccionModeracion.SUSPENSION,
           estado: EstadoEmprendimiento.SUSPENDIDO,
+          motivo: 'Incumplimiento grave',
         },
       }),
     );
@@ -227,6 +230,7 @@ describe('AdminService - moderarEmprendimiento', () => {
           tipo: 'reporte_actualizado',
           reporteId: REPORTE_ID,
           estado: EstadoReporte.RESUELTO,
+          resolucion: 'Se aplicó sanción',
         },
       }),
     );

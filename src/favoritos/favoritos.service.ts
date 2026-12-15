@@ -1,9 +1,14 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { TipoNotificacion } from '../common/enums/index.js';
 import { EmprendimientoFavorito } from '../confianza/entities/emprendimiento-favorito.entity.js';
 import { ProductoFavorito } from '../confianza/entities/producto-favorito.entity.js';
 import { Emprendimiento } from '../emprendimientos/entities/emprendimiento.entity.js';
+import {
+  NotificationsService,
+  type NotificacionPushPayload,
+} from '../notifications/notifications.service.js';
 import { Producto } from '../productos/entities/producto.entity.js';
 import type {
   EmprendimientoFavoritoResponseDto,
@@ -21,6 +26,8 @@ function isUniqueViolation(err: unknown): boolean {
 
 @Injectable()
 export class FavoritosService {
+  private readonly logger = new Logger(FavoritosService.name);
+
   constructor(
     @InjectRepository(EmprendimientoFavorito)
     private readonly empFavRepo: Repository<EmprendimientoFavorito>,
@@ -30,6 +37,8 @@ export class FavoritosService {
     private readonly empRepo: Repository<Emprendimiento>,
     @InjectRepository(Producto)
     private readonly prodRepo: Repository<Producto>,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   async agregarEmprendimiento(
@@ -61,6 +70,18 @@ export class FavoritosService {
         throw new ConflictException('El emprendimiento ya está en tus favoritos');
       }
       throw err;
+    }
+
+    if (emp.usuarioId && emp.usuarioId !== usuarioId) {
+      this.despacharNotificacion(emp.usuarioId, {
+        tipo: TipoNotificacion.NUEVO_FAVORITO,
+        title: '¡Nuevo favorito!',
+        body: `A alguien le gustó tu tienda ${emp.nombre}`,
+        data: {
+          tipo: TipoNotificacion.NUEVO_FAVORITO,
+          emprendimientoId: emp.id,
+        },
+      });
     }
 
     return this.mapEmprendimientoFavorito(guardado, emp);
@@ -107,6 +128,20 @@ export class FavoritosService {
         throw new ConflictException('El producto ya está en tus favoritos');
       }
       throw err;
+    }
+
+    const titularUsuarioId = prod.emprendimiento?.usuarioId;
+    if (titularUsuarioId && titularUsuarioId !== usuarioId) {
+      this.despacharNotificacion(titularUsuarioId, {
+        tipo: TipoNotificacion.NUEVO_FAVORITO,
+        title: '¡Producto en favoritos!',
+        body: `A alguien le gustó tu producto ${prod.nombre}`,
+        data: {
+          tipo: TipoNotificacion.NUEVO_FAVORITO,
+          emprendimientoId: prod.emprendimientoId,
+          productoId: prod.id,
+        },
+      });
     }
 
     return this.mapProductoFavorito(guardado, prod);
@@ -164,5 +199,15 @@ export class FavoritosService {
       imagenPrincipalUrl: imagenPrincipal?.url ?? null,
       fechaCreacion: fav.fechaCreacion,
     };
+  }
+
+  private despacharNotificacion(usuarioId: string, payload: NotificacionPushPayload): void {
+    if (!this.notificationsService) return;
+    void this.notificationsService.enviarAUsuario(usuarioId, payload).catch((error) => {
+      const detalle = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Error al enviar notificación (${payload.tipo ?? payload.data?.tipo ?? 'general'}) al usuario ${usuarioId}: ${detalle}`,
+      );
+    });
   }
 }

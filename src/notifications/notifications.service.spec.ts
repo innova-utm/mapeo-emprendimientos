@@ -212,7 +212,14 @@ describe('NotificationsService', () => {
             intento: '2',
             urgente: 'true',
           },
-          android: { priority: 'high' },
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'innova_notificaciones',
+              sound: 'default',
+              defaultVibrateTimings: true,
+            },
+          },
         }),
       );
       expect(warnSpy).toHaveBeenCalledTimes(2);
@@ -268,7 +275,14 @@ describe('NotificationsService', () => {
             precio: '12.5',
             destacado: 'false',
           },
-          android: { priority: 'high' },
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'innova_notificaciones',
+              sound: 'default',
+              defaultVibrateTimings: true,
+            },
+          },
         }),
       );
       expect(res).toEqual({ enviados: 2, fallidos: 0, desactivados: 0, modo: 'fcm' });
@@ -345,17 +359,18 @@ describe('NotificationsService', () => {
         { tipo: TipoNotificacion.REPORTE_ACTUALIZADO, cantidad: '1' },
         { tipo: TipoNotificacion.EMPRENDIMIENTO_MODERADO, cantidad: '1' },
         { tipo: TipoNotificacion.NUEVA_RESENA, cantidad: '2' },
+        { tipo: TipoNotificacion.NUEVO_FAVORITO, cantidad: '3' },
       ]);
 
       const resumen = await service.obtenerResumenNoLeidas('user-1');
 
       expect(resumen).toEqual({
-        total: 14,
+        total: 17,
         pedidosRecibidos: 3,
         misPedidos: 3,
         favoritos: 4,
         misReportes: 1,
-        miTienda: 3,
+        miTienda: 6,
       });
     });
 

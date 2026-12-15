@@ -106,7 +106,8 @@ export class ResumenNoLeidasResponseDto {
 
   @ApiProperty({
     example: 1,
-    description: 'Notificaciones no leídas de mi tienda (emprendimiento_moderado, nueva_resena)',
+    description:
+      'Notificaciones no leídas de mi tienda (emprendimiento_moderado, nueva_resena, nuevo_favorito)',
   })
   miTienda: number;
 }

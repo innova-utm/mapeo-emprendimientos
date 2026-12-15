@@ -47,6 +47,7 @@ export const TIPOS_POR_SECCION: Record<SeccionNotificacion, TipoNotificacion[]> 
   [SeccionNotificacion.MI_TIENDA]: [
     TipoNotificacion.EMPRENDIMIENTO_MODERADO,
     TipoNotificacion.NUEVA_RESENA,
+    TipoNotificacion.NUEVO_FAVORITO,
   ],
 };
 
@@ -279,6 +280,7 @@ export class NotificationsService implements OnModuleInit {
           break;
         case TipoNotificacion.EMPRENDIMIENTO_MODERADO:
         case TipoNotificacion.NUEVA_RESENA:
+        case TipoNotificacion.NUEVO_FAVORITO:
           resumen.miTienda += count;
           break;
       }
@@ -393,6 +395,11 @@ export class NotificationsService implements OnModuleInit {
         data: dataSanitizada,
         android: {
           priority: 'high',
+          notification: {
+            channelId: 'innova_notificaciones',
+            sound: 'default',
+            defaultVibrateTimings: true,
+          },
         },
         apns: {
           payload: {

@@ -43,7 +43,7 @@ export class NotificationsController {
     description:
       'Agrupa las notificaciones con `leida = false` para los badges de la app: ' +
       '`pedidosRecibidos` (pedido_nuevo, pedido_confirmado), `misPedidos` (pedido_estado), ' +
-      '`favoritos` (nuevo_producto), `misReportes` (reporte_actualizado) y `miTienda` (emprendimiento_moderado, nueva_resena).',
+      '`favoritos` (nuevo_producto), `misReportes` (reporte_actualizado) y `miTienda` (emprendimiento_moderado, nueva_resena, nuevo_favorito).',
   })
   @ApiOkResponse({ type: ResumenNoLeidasResponseDto })
   resumenNoLeidas(
