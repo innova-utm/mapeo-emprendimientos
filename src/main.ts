@@ -18,10 +18,11 @@ async function bootstrap() {
   assertJwtSecret(configService.get<string>('app.jwtSecret'));
 
   const corsOrigins = configService.get<string[]>('app.corsOrigins', [
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
     'http://localhost:8100',
     'http://localhost:4200',
-    'capacitor://localhost',
-    'http://localhost',
   ]);
 
   app.use(
@@ -70,9 +71,9 @@ async function bootstrap() {
   const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('docs', app, swaggerDocument);
 
-  const port = configService.get<number>('app.port', 3000, '0.0.0.0');
+  const port = configService.get<number>('app.port', 3000);
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 }
 
 await bootstrap();
