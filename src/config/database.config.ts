@@ -1,9 +1,10 @@
 import { registerAs } from '@nestjs/config';
 
 export const databaseConfig = registerAs('database', () => ({
-  host: process.env.DB_HOST ?? 'aws-0-us-east-2.pooler.supabase.com',
-  port: Number.parseInt(process.env.DB_PORT ?? '6543', 10),
-  username: process.env.DB_USER ?? 'postgres.laxdyqzawxiouajvvrxe',
-  password: process.env.DB_PASSWORD ?? '@Dani2022._.',
-  database: process.env.DB_NAME ?? 'mapeo',
+  host: process.env.DB_HOST ?? '',
+  port: Number.parseInt(process.env.DB_PORT ?? '0.0.0.0', 10),
+  username: process.env.DB_USER ?? '',
+  password: process.env.DB_PASSWORD ?? '',
+  database: process.env.DB_NAME ?? '',
+  ssl: process.env.DB_SSl ?? 'true',
 }));

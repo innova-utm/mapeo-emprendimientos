@@ -10,7 +10,9 @@ import { assertJwtSecret } from './config/app.config.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
 
   const configService = app.get(ConfigService);
   assertJwtSecret(configService.get<string>('app.jwtSecret'));
@@ -68,7 +70,7 @@ async function bootstrap() {
   const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('docs', app, swaggerDocument);
 
-  const port = configService.get<number>('app.port', 3000);
+  const port = configService.get<number>('app.port', 3000, '0.0.0.0');
 
   await app.listen(port);
 }

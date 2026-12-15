@@ -41,23 +41,15 @@ import { UbicacionesModule } from './ubicaciones/ubicaciones.module.js';
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
         type: 'postgres',
-        host: configService.get<string>(
-          'database.host',
-          'aws-0-us-east-2.pooler.supabase.com',
-        ),
+        host: configService.get<string>('database.host', ''),
         port: configService.get<number>('database.port', 6543),
-        username: configService.get<string>(
-          'database.username',
-          'postgres.laxdyqzawxiouajvvrxe',
-        ),
-        password: configService.get<string>(
-          'database.password',
-          '@Dani2022._.',
-        ),
-        database: configService.get<string>(
-          'database.database',
-          'mapeo_emprendimientos_db',
-        ),
+        username: configService.get<string>('database.username', ''),
+        password: configService.get<string>('database.password', ''),
+        database: configService.get<string>('database.database', ''),
+        ssl:
+          configService.get<string>('database.ssl') === 'true'
+            ? { rejectUnauthorized: false }
+            : false,
         entities: ALL_ENTITIES,
         autoLoadEntities: true,
         // REGLA CRÍTICA: la base de datos ya existe con el script físico SQL.

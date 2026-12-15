@@ -6,7 +6,6 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
-  IsUrl,
   MaxLength,
 } from 'class-validator';
 import { trimTransform } from '../../auth/dto/solicitar-codigo.dto.js';
@@ -80,10 +79,16 @@ export class CreateDocumentoLegalAdminDto {
   @MaxLength(30)
   version: string;
 
-  @ApiProperty({ example: 'https://plataformamapeo.ec/legal/terminos-v2.0.pdf' })
+  @ApiProperty({
+    example: 'https://plataformamapeo.ec/legal/terminos-v2.0.pdf',
+    description:
+      'URL pública del documento o contenido directo en Markdown/texto plano.',
+    maxLength: 50000,
+  })
   @Transform(trimTransform)
-  @IsUrl({ require_tld: false })
+  @IsString()
   @IsNotEmpty()
+  @MaxLength(50000)
   contenidoUrl: string;
 
   @ApiPropertyOptional({ enum: EstadoRegistro, default: EstadoRegistro.ACTIVO })
@@ -109,11 +114,17 @@ export class UpdateDocumentoLegalAdminDto {
   @MaxLength(150)
   nombre?: string;
 
-  @ApiPropertyOptional({ example: 'https://plataformamapeo.ec/legal/terminos-v2.0-rev.pdf' })
+  @ApiPropertyOptional({
+    example: 'https://plataformamapeo.ec/legal/terminos-v2.0-rev.pdf',
+    description:
+      'URL pública del documento o contenido directo en Markdown/texto plano.',
+    maxLength: 50000,
+  })
   @IsOptional()
   @Transform(trimTransform)
-  @IsUrl({ require_tld: false })
+  @IsString()
   @IsNotEmpty()
+  @MaxLength(50000)
   contenidoUrl?: string;
 
   @ApiPropertyOptional({ enum: EstadoRegistro, example: EstadoRegistro.INACTIVO })

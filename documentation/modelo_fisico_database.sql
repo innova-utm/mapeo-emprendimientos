@@ -422,3 +422,16 @@ INSERT INTO roles (nombre, descripcion) VALUES
     ('emprendedor', 'Propietario de un emprendimiento que administra su tienda, ubicaciones, catálogo y pedidos.'),
     ('administrador', 'Operador autorizado para moderar reportes, suspender tiendas, gestionar categorías y consultar estadísticas.')
 ON CONFLICT (nombre) DO NOTHING;
+
+
+
+
+
+-- Migración aditiva v1.1-B: Moderación de reseñas (Cumplimiento UGC Google Play)
+-- Idempotente y segura para ejecutar sobre una base de datos existente.
+
+ALTER TABLE resenas
+    ADD COLUMN IF NOT EXISTS estado estado_registro NOT NULL DEFAULT 'activo',
+    ADD COLUMN IF NOT EXISTS motivo_moderacion TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_resenas_estado ON resenas (estado);
